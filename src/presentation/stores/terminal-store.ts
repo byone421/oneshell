@@ -1,0 +1,25 @@
+import { create } from 'zustand';
+import type { TerminalTab } from '@/domain/entities/terminal';
+
+interface TerminalState {
+  tabs: TerminalTab[];
+  activeId: string | null;
+  open: (sessionId: string, serverId: string, title: string) => void;
+  select: (id: string | null) => void;
+  remove: (id: string) => void;
+  next: () => void;
+}
+export const useTerminalStore = create<TerminalState>((set) => ({
+  tabs: [], activeId: null,
+  open: (sessionId, serverId, title) => {
+    const tab = { id: crypto.randomUUID(), sessionId, serverId, title };
+    set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
+  },
+  select: (activeId) => set({ activeId }),
+  remove: (id) => set((s) => {
+    const index = s.tabs.findIndex((tab) => tab.id === id);
+    const tabs = s.tabs.filter((tab) => tab.id !== id);
+    return { tabs, activeId: s.activeId === id ? tabs[Math.min(index, tabs.length - 1)]?.id ?? null : s.activeId };
+  }),
+  next: () => set((s) => ({ activeId: s.tabs.length ? s.tabs[(s.tabs.findIndex((tab) => tab.id === s.activeId) + 1) % s.tabs.length].id : null }))
+}));

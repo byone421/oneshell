@@ -1,0 +1,262 @@
+//! Mock application tests: credential plumbing, not real SSH authentication.
+use super::ssh::*;
+use crate::{
+    domain::ssh::*,
+    infrastructure::{database::Database, ssh::session_manager::SessionManager},
+};
+use async_trait::async_trait;
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+};
+use zeroize::Zeroizing;
+
+#[derive(Default)]
+struct Credentials(Mutex<HashMap<String, String>>, AtomicBool);
+#[async_trait]
+impl CredentialStore for Credentials {
+    async fn read(&self, reference: &str) -> Result<Zeroizing<String>> {
+        self.0
+            .lock()
+            .unwrap()
+            .get(reference)
+            .cloned()
+            .map(Zeroizing::new)
+            .ok_or(SshError::CredentialMissing)
+    }
+    async fn write(&self, reference: &str, secret: Zeroizing<String>) -> Result<()> {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(reference.into(), secret.to_string());
+        Ok(())
+    }
+    async fn delete(&self, reference: &str) -> Result<()> {
+        if self.1.load(Ordering::SeqCst) {
+            return Err(SshError::CredentialUnavailable);
+        }
+        self.0.lock().unwrap().remove(reference);
+        Ok(())
+    }
+}
+struct Events;
+impl SshEvents for Events {
+    fn emit(&self, _: &str, _: &SshSession) {}
+}
+
+struct FailingRepository {
+    db: Arc<Database>,
+    fail: AtomicBool,
+}
+#[async_trait]
+impl ServerRepository for FailingRepository {
+    async fn get(&self, id: &str) -> Result<Server> {
+        self.db.get(id).await
+    }
+    async fn list(&self) -> Result<Vec<Server>> {
+        self.db.list().await
+    }
+    async fn save(&self, server: &Server) -> Result<()> {
+        if self.fail.load(Ordering::SeqCst) {
+            Err(SshError::DatabaseError)
+        } else {
+            self.db.save(server).await
+        }
+    }
+    async fn delete(&self, id: &str) -> Result<()> {
+        self.db.delete(id).await
+    }
+    async fn queue_credential_cleanup(&self, reference: &str) -> Result<()> {
+        self.db.queue_credential_cleanup(reference).await
+    }
+    async fn pending_credential_cleanup(&self) -> Result<Vec<String>> {
+        self.db.pending_credential_cleanup().await
+    }
+    async fn finish_credential_cleanup(&self, reference: &str) -> Result<()> {
+        self.db.finish_credential_cleanup(reference).await
+    }
+}
+fn server() -> Server {
+    Server {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: "Test".into(),
+        host: "LOCALHOST".into(),
+        port: 22,
+        username: "test".into(),
+        auth_type: AuthType::Password,
+        credential_ref: None,
+        private_key_path: None,
+        passphrase_ref: None,
+        pending_credential_deletions: Vec::new(),
+        group_id: None,
+        remark: None,
+        sort_order: 0,
+        created_at: "test".into(),
+        updated_at: "test".into(),
+    }
+}
+fn save(server: Server, password: Option<&str>) -> SaveServer {
+    SaveServer {
+        server,
+        password: password.map(String::from),
+        passphrase: None,
+        delete_password: false,
+        delete_passphrase: false,
+    }
+}
+async fn setup() -> (SshApplication, Arc<FailingRepository>, Arc<Credentials>) {
+    // Each SQLite memory database is isolated; use a single connection (see Database::open).
+    let db = Arc::new(
+        Database::open(std::path::Path::new(":memory:"))
+            .await
+            .unwrap(),
+    );
+    let repository = Arc::new(FailingRepository {
+        db: db.clone(),
+        fail: AtomicBool::new(false),
+    });
+    let credentials = Arc::new(Credentials::default());
+    let sessions = Arc::new(SessionManager::new(db.clone(), Arc::new(Events)));
+    (
+        SshApplication::new(repository.clone(), credentials.clone(), db, sessions),
+        repository,
+        credentials,
+    )
+}
+
+#[tokio::test]
+async fn credential_create_read_update_delete_and_database_contains_no_secrets() {
+    let (app, repo, credentials) = setup().await;
+    let saved = app
+        .save_server(save(server(), Some("test-password-one")))
+        .await
+        .unwrap();
+    assert_eq!(saved.host, "localhost");
+    let reference = saved.credential_ref.clone().unwrap();
+    assert_eq!(
+        credentials.read(&reference).await.unwrap().as_str(),
+        "test-password-one"
+    );
+    let changed = app
+        .save_server(save(saved.clone(), Some("test-password-two")))
+        .await
+        .unwrap();
+    assert!(matches!(
+        credentials.read(&reference).await,
+        Err(SshError::CredentialMissing)
+    ));
+    assert_ne!(changed.credential_ref, saved.credential_ref);
+    let json = serde_json::to_string(&repo.get(&saved.id).await.unwrap()).unwrap();
+    assert!(!json.contains("test-password-one") && !json.contains("test-password-two"));
+    let mut input = save(changed, None);
+    input.delete_password = true;
+    assert!(app
+        .save_server(input)
+        .await
+        .unwrap()
+        .credential_ref
+        .is_none());
+    assert!(credentials.0.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn failed_configuration_save_preserves_old_credential() {
+    let (app, repo, credentials) = setup().await;
+    let saved = app
+        .save_server(save(server(), Some("old-test-secret")))
+        .await
+        .unwrap();
+    let original = saved.credential_ref.clone().unwrap();
+    repo.fail.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        app.save_server(save(saved.clone(), Some("new-test-secret")))
+            .await,
+        Err(SshError::DatabaseError)
+    ));
+    assert_eq!(
+        credentials.read(&original).await.unwrap().as_str(),
+        "old-test-secret"
+    );
+    assert_eq!(credentials.0.lock().unwrap().len(), 1);
+    assert_eq!(
+        repo.get(&saved.id).await.unwrap().credential_ref,
+        saved.credential_ref
+    );
+}
+
+#[tokio::test]
+async fn failed_rollback_remains_in_durable_cleanup_journal() {
+    let (app, repo, credentials) = setup().await;
+    let original = app
+        .save_server(save(server(), Some("old-test-secret")))
+        .await
+        .unwrap();
+    repo.fail.store(true, Ordering::SeqCst);
+    credentials.1.store(true, Ordering::SeqCst);
+    assert!(app
+        .save_server(save(original.clone(), Some("new-test-secret")))
+        .await
+        .is_err());
+    assert_eq!(repo.pending_credential_cleanup().await.unwrap().len(), 1);
+    assert_eq!(credentials.0.lock().unwrap().len(), 2);
+    credentials.1.store(false, Ordering::SeqCst);
+    app.retry_credential_cleanup(None).await.unwrap();
+    assert!(repo.pending_credential_cleanup().await.unwrap().is_empty());
+    assert_eq!(credentials.0.lock().unwrap().len(), 1);
+    assert_eq!(
+        credentials
+            .read(original.credential_ref.as_deref().unwrap())
+            .await
+            .unwrap()
+            .as_str(),
+        "old-test-secret"
+    );
+}
+
+#[tokio::test]
+async fn missing_credentials_fail_before_network_connection() {
+    let (app, _, _) = setup().await;
+    let saved = app.save_server(save(server(), None)).await.unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    assert!(matches!(
+        ConnectServerUseCase::execute(&app, &saved.id, &id).await,
+        Err(SshError::CredentialMissing)
+    ));
+    assert_eq!(
+        app.sessions.get(&id).await.unwrap().status,
+        SshConnectionStatus::Failed
+    );
+    app.sessions.shutdown().await;
+}
+
+#[tokio::test]
+async fn concurrent_trust_records_never_replace_an_existing_key() {
+    let (app, _, _) = setup().await;
+    let key = HostKey {
+        host: "localhost".into(),
+        port: 22,
+        algorithm: "ssh-ed25519".into(),
+        fingerprint: "SHA256:first".into(),
+        public_key: "public-first".into(),
+    };
+    app.hosts.trust(&key).await.unwrap();
+    let mut changed = key.clone();
+    changed.fingerprint = "SHA256:other".into();
+    assert!(matches!(
+        app.hosts.trust(&changed).await,
+        Err(SshError::HostKeyMismatch)
+    ));
+    assert_eq!(
+        app.hosts.get_host_key("localhost", 22).await.unwrap(),
+        Some(key)
+    );
+    assert!(app
+        .hosts
+        .get_host_key("localhost", 2222)
+        .await
+        .unwrap()
+        .is_none());
+}

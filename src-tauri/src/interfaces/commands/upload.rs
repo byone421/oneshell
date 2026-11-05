@@ -1,0 +1,52 @@
+use crate::{
+    application::use_cases::upload::UploadApplication,
+    domain::{ssh::Result, upload::*},
+};
+use std::sync::Arc;
+use tauri::State;
+
+#[tauri::command]
+pub async fn local_list(
+    app: State<'_, Arc<UploadApplication>>,
+    path: Option<String>,
+) -> Result<LocalListing> {
+    app.local.list(path.as_deref()).await
+}
+#[tauri::command]
+pub async fn upload_create(
+    app: State<'_, Arc<UploadApplication>>,
+    request: UploadRequest,
+) -> Result<UploadBatch> {
+    app.create(request).await
+}
+#[tauri::command]
+pub fn upload_list(app: State<'_, Arc<UploadApplication>>) -> Vec<UploadBatch> {
+    app.snapshots()
+}
+#[tauri::command]
+pub fn upload_items(
+    app: State<'_, Arc<UploadApplication>>,
+    batch_id: String,
+    root_id: String,
+    offset: usize,
+) -> Result<UploadPage> {
+    app.details(&batch_id, &root_id, offset)
+}
+#[tauri::command]
+pub fn upload_decide(
+    app: State<'_, Arc<UploadApplication>>,
+    batch_id: String,
+    root_id: Option<String>,
+    decision: String,
+) -> Result<()> {
+    app.decide(&batch_id, root_id.as_deref(), &decision)
+}
+#[tauri::command]
+pub fn upload_cancel(
+    app: State<'_, Arc<UploadApplication>>,
+    batch_id: String,
+    root_id: Option<String>,
+    item_id: Option<String>,
+) -> Result<()> {
+    app.cancel(&batch_id, root_id.as_deref(), item_id.as_deref())
+}

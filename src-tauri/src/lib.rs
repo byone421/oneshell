@@ -1,0 +1,139 @@
+mod application;
+mod domain;
+mod error;
+mod infrastructure;
+mod interfaces;
+mod models;
+mod state;
+
+pub fn run() {
+    use application::use_cases::sftp::SftpApplication;
+    use application::use_cases::ssh::SshApplication;
+    use application::use_cases::terminal::TerminalApplication;
+    use std::sync::{
+        atomic::{AtomicU8, Ordering},
+        Arc,
+    };
+    use tauri::Manager;
+
+    let mut context = tauri::generate_context!();
+    context.set_default_window_icon(Some(tauri::include_image!("icons/128x128@2x.png")));
+
+    let app = tauri::Builder::default()
+        .manage(state::AppState {
+            app_name: "OneShell",
+        })
+        .setup(|app| {
+            let directory = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&directory)?;
+            let db = Arc::new(tauri::async_runtime::block_on(
+                infrastructure::database::Database::open(&directory.join("oneshell.db")),
+            )?);
+            let events = Arc::new(infrastructure::ssh::TauriSshEvents(app.handle().clone()));
+            let sessions = Arc::new(infrastructure::ssh::session_manager::SessionManager::new(
+                db.clone(),
+                events,
+            ));
+            let application = SshApplication::new(
+                db.clone(),
+                Arc::new(infrastructure::credential::OsCredentialStore),
+                db.clone(),
+                sessions.clone(),
+            );
+            let sftp_files = Arc::new(infrastructure::sftp::SftpManager::new(
+                sessions.clone(),
+                db,
+                Arc::new(infrastructure::sftp::TauriTransferEvents(
+                    app.handle().clone(),
+                )),
+            ));
+            app.manage(Arc::new(
+                application::use_cases::upload::UploadApplication::new(
+                    sftp_files.clone(),
+                    Arc::new(infrastructure::local_files::NativeLocalFiles {
+                        home: app.path().home_dir()?,
+                    }),
+                    Arc::new(infrastructure::local_files::TauriUploadEvents(
+                        app.handle().clone(),
+                    )),
+                ),
+            ));
+            app.manage(SftpApplication {
+                files: sftp_files,
+                picker: Arc::new(infrastructure::sftp::NativeFilePicker),
+            });
+            app.manage(TerminalApplication {
+                terminals: Arc::new(infrastructure::ssh::terminal::TerminalManager::new(
+                    sessions,
+                )),
+            });
+            if tauri::async_runtime::block_on(application.retry_credential_cleanup(None)).is_err() {
+                tracing::warn!("Pending credential cleanup will be retried on save/delete");
+            }
+            app.manage(application);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            interfaces::commands::health::app_health,
+            interfaces::commands::ssh::server_list,
+            interfaces::commands::ssh::server_save,
+            interfaces::commands::ssh::server_delete,
+            interfaces::commands::ssh::ssh_connect,
+            interfaces::commands::ssh::ssh_disconnect,
+            interfaces::commands::ssh::ssh_get_status,
+            interfaces::commands::ssh::ssh_list_sessions,
+            interfaces::commands::ssh::ssh_confirm_host_key,
+            interfaces::commands::terminal::terminal_open,
+            interfaces::commands::terminal::terminal_write,
+            interfaces::commands::terminal::terminal_resize,
+            interfaces::commands::terminal::terminal_ack,
+            interfaces::commands::terminal::terminal_close,
+            interfaces::commands::sftp::sftp_open,
+            interfaces::commands::sftp::sftp_close,
+            interfaces::commands::sftp::sftp_list,
+            interfaces::commands::sftp::sftp_stat,
+            interfaces::commands::sftp::sftp_mkdir,
+            interfaces::commands::sftp::sftp_remove,
+            interfaces::commands::sftp::sftp_rename,
+            interfaces::commands::sftp::sftp_pick_file,
+            interfaces::commands::sftp::transfer_start,
+            interfaces::commands::sftp::transfer_cancel,
+            interfaces::commands::sftp::transfer_list,
+            interfaces::commands::upload::local_list,
+            interfaces::commands::upload::upload_create,
+            interfaces::commands::upload::upload_list,
+            interfaces::commands::upload::upload_items,
+            interfaces::commands::upload::upload_decide,
+            interfaces::commands::upload::upload_cancel,
+        ])
+        .build(context)
+        .expect("error while building OneShell");
+    let exiting = Arc::new(AtomicU8::new(0));
+    app.run(move |app, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            if exiting.load(Ordering::SeqCst) != 2 {
+                api.prevent_exit();
+            }
+            if exiting
+                .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                let app = app.clone();
+                let exiting = exiting.clone();
+                tauri::async_runtime::spawn(async move {
+                    app.state::<Arc<application::use_cases::upload::UploadApplication>>()
+                        .shutdown()
+                        .await;
+                    app.state::<SftpApplication>().files.shutdown().await;
+                    app.state::<TerminalApplication>()
+                        .terminals
+                        .shutdown()
+                        .await;
+                    app.state::<SshApplication>().sessions.shutdown().await;
+                    exiting.store(2, Ordering::SeqCst);
+                    app.exit(0);
+                });
+            }
+        }
+    });
+}

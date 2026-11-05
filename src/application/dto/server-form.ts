@@ -1,0 +1,16 @@
+import type { AuthType } from '@/domain/entities/server';
+
+export interface ServerFormValues {
+  name: string;
+  host: string;
+  port: number;
+  username: string;
+  authType: AuthType;
+  groupId: string | null;
+  remark: string;
+  privateKeyPath?: string;
+  password?: string;
+  passphrase?: string;
+  deletePassword?: boolean;
+  deletePassphrase?: boolean;
+}

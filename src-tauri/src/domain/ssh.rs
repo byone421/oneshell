@@ -1,0 +1,216 @@
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+#[derive(Debug, thiserror::Error, Clone, Serialize)]
+#[serde(tag = "code", content = "message", rename_all = "camelCase")]
+pub enum SshError {
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("服务器配置不存在")]
+    ServerNotFound,
+    #[error("会话不存在或已关闭")]
+    SessionClosed,
+    #[error("终端通道已关闭或请求被拒绝")]
+    TerminalError,
+    #[error("SFTP 操作失败，请检查权限、路径和连接")]
+    SftpError,
+    #[error("文件传输失败，请检查连接、文件权限及可用磁盘空间")]
+    TransferError,
+    #[error("目标已存在，需要明确确认覆盖")]
+    FileExists,
+    #[error("传输已取消")]
+    TransferCancelled,
+    #[error("连接超时，请检查地址、端口和网络")]
+    ConnectionTimeout,
+    #[error("无法连接 SSH 服务器，请检查网络和 SSH 服务")]
+    NetworkError,
+    #[error("SSH 认证失败，请检查用户名和凭据")]
+    AuthenticationFailed,
+    #[error("无法读取或解密私钥，请检查文件路径、格式和口令")]
+    InvalidPrivateKey,
+    #[error("主机密钥已变化，已阻止连接。请通过可信渠道核实服务器身份")]
+    HostKeyMismatch,
+    #[error("系统凭据不存在，请编辑服务器并保存凭据")]
+    CredentialMissing,
+    #[error("系统凭据库不可用，未降级为明文存储")]
+    CredentialUnavailable,
+    #[error("系统凭据清理失败；已保留清理记录，请再次保存或删除服务器以重试")]
+    CredentialCleanupPending,
+    #[error("本地数据库操作失败")]
+    DatabaseError,
+    #[error("内部任务失败")]
+    InternalError,
+}
+
+pub type Result<T> = std::result::Result<T, SshError>;
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthType {
+    Password,
+    PrivateKey,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Server {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: AuthType,
+    pub credential_ref: Option<String>,
+    pub private_key_path: Option<String>,
+    pub passphrase_ref: Option<String>,
+    #[serde(default)]
+    pub pending_credential_deletions: Vec<String>,
+    pub group_id: Option<String>,
+    pub remark: Option<String>,
+    pub sort_order: i32,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl Server {
+    pub fn validate(&mut self) -> Result<()> {
+        self.host = self.host.trim().to_lowercase();
+        self.name = self.name.trim().into();
+        self.username = self.username.trim().into();
+        if self.id.is_empty()
+            || self.name.is_empty()
+            || self.host.is_empty()
+            || self
+                .host
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+            || self.port == 0
+            || self.username.is_empty()
+        {
+            return Err(SshError::InvalidInput(
+                "请填写有效的服务器名称、主机、端口和用户名".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum SshConnectionStatus {
+    Connecting,
+    VerifyingHost,
+    Authenticating,
+    Connected,
+    Disconnected,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshSession {
+    pub revision: u64,
+    pub session_id: String,
+    pub server_id: String,
+    pub status: SshConnectionStatus,
+    pub connected_at: Option<u64>,
+    pub last_activity_at: u64,
+    pub host_key: Option<HostKey>,
+    pub error: Option<SshError>,
+}
+
+#[derive(Clone)]
+pub struct SshConnectionOptions {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: AuthType,
+    pub credential_ref: Option<String>,
+    pub private_key_path: Option<String>,
+    pub passphrase_ref: Option<String>,
+    pub connect_timeout: std::time::Duration,
+}
+
+impl From<Server> for SshConnectionOptions {
+    fn from(s: Server) -> Self {
+        Self {
+            host: s.host,
+            port: s.port,
+            username: s.username,
+            auth_type: s.auth_type,
+            credential_ref: s.credential_ref,
+            private_key_path: s.private_key_path,
+            passphrase_ref: s.passphrase_ref,
+            connect_timeout: std::time::Duration::from_secs(15),
+        }
+    }
+}
+
+// Secrets deliberately have no Debug/Serialize implementation.
+pub struct SshSecrets {
+    pub password: Option<Zeroizing<String>>,
+    pub passphrase: Option<Zeroizing<String>>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HostKey {
+    pub host: String,
+    pub port: u16,
+    pub algorithm: String,
+    pub fingerprint: String,
+    pub public_key: String,
+}
+
+impl HostKey {
+    pub fn matches(&self, other: &Self) -> bool {
+        self == other
+    }
+}
+
+#[async_trait]
+pub trait ServerRepository: Send + Sync {
+    async fn get(&self, id: &str) -> Result<Server>;
+    async fn list(&self) -> Result<Vec<Server>>;
+    async fn save(&self, server: &Server) -> Result<()>;
+    async fn delete(&self, id: &str) -> Result<()>;
+    async fn queue_credential_cleanup(&self, reference: &str) -> Result<()>;
+    async fn pending_credential_cleanup(&self) -> Result<Vec<String>>;
+    async fn finish_credential_cleanup(&self, reference: &str) -> Result<()>;
+}
+
+#[async_trait]
+pub trait CredentialStore: Send + Sync {
+    async fn read(&self, reference: &str) -> Result<Zeroizing<String>>;
+    async fn write(&self, reference: &str, secret: Zeroizing<String>) -> Result<()>;
+    async fn delete(&self, reference: &str) -> Result<()>;
+}
+
+#[async_trait]
+pub trait HostKeyRepository: Send + Sync {
+    async fn get_host_key(&self, host: &str, port: u16) -> Result<Option<HostKey>>;
+    /// Insert only: a conflicting existing key must never be overwritten.
+    async fn trust(&self, key: &HostKey) -> Result<()>;
+}
+
+#[async_trait]
+pub trait SshSessions: Send + Sync {
+    async fn reserve(&self, session_id: &str, server_id: &str) -> Result<()>;
+    async fn establish(
+        &self,
+        id: &str,
+        options: SshConnectionOptions,
+        secrets: SshSecrets,
+    ) -> Result<SshSession>;
+    async fn take_pending_host(&self, id: &str) -> Result<HostKey>;
+    async fn fail(&self, id: &str, error: SshError);
+    async fn disconnect(&self, id: &str) -> Result<()>;
+    async fn get(&self, id: &str) -> Result<SshSession>;
+    async fn list(&self) -> Vec<SshSession>;
+    async fn shutdown(&self);
+}
+
+pub trait SshEvents: Send + Sync {
+    fn emit(&self, event: &str, session: &SshSession);
+}

@@ -1,0 +1,48 @@
+import type { TerminalGateway, TerminalInfo, TerminalSize } from '@/domain/entities/terminal';
+
+export function createTerminalUseCases(gateway: TerminalGateway) {
+  return {
+    open: (info: TerminalInfo, size: TerminalSize, onPacket: Parameters<TerminalGateway['open']>[2]) => gateway.open(info, size, onPacket),
+    write: (info: TerminalInfo, bytes: Uint8Array) => gateway.write(info, bytes),
+    resize: (info: TerminalInfo, size: TerminalSize) => gateway.resize(info, size),
+    acknowledge: (info: TerminalInfo, sequence: number) => gateway.acknowledge(info, sequence),
+    close: (info: TerminalInfo) => gateway.close(info)
+  };
+}
+
+// Input is batched and serialized so rapid typing/paste cannot reorder IPC writes.
+export function createTerminalInput(send: (bytes: Uint8Array) => Promise<void>, onError: (error: unknown) => void) {
+  let queue = new Uint8Array();
+  let pending = 0;
+  let running = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const flush = async () => {
+    timer = undefined;
+    if (running || stopped) return;
+    running = true;
+    try {
+      while (queue.length && !stopped) {
+        const bytes = queue.slice(0, 16384);
+        queue = queue.slice(bytes.length);
+        await send(bytes);
+        pending -= bytes.length;
+      }
+    } catch (error) { stopped = true; queue = new Uint8Array(); onError(error); }
+    finally { running = false; }
+  };
+  return {
+    push(bytes: Uint8Array) {
+      if (stopped) return;
+      if (pending + bytes.length > 262144) {
+        onError(new Error('输入队列已满，本次输入未发送。请等待远端处理后再粘贴。'));
+        return;
+      }
+      const next = new Uint8Array(queue.length + bytes.length);
+      next.set(queue); next.set(bytes, queue.length); queue = next;
+      pending += bytes.length;
+      if (!running && !timer) timer = setTimeout(() => void flush(), 8);
+    },
+    dispose() { stopped = true; queue = new Uint8Array(); if (timer) clearTimeout(timer); }
+  };
+}

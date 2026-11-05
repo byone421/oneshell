@@ -1,0 +1,18 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { UploadBatch, UploadGateway } from '@/domain/entities/upload';
+import { isDesktop } from './ssh-api';
+
+function desktop() { if (!isDesktop()) throw new Error('本地文件与上传需要桌面版。'); }
+export const uploadGateway: UploadGateway = {
+  async localList(path) { desktop(); return invoke('local_list', { path }); },
+  create: (request) => invoke('upload_create', { request }),
+  async list() { desktop(); return invoke('upload_list'); },
+  items: (batchId, rootId, offset) => invoke('upload_items', { batchId, rootId, offset }),
+  decide: (batchId, rootId, decision) => invoke('upload_decide', { batchId, rootId, decision }),
+  cancel: (batchId, rootId, itemId) => invoke('upload_cancel', { batchId, rootId: rootId ?? null, itemId: itemId ?? null }),
+  async subscribe(callback) {
+    desktop();
+    return listen<UploadBatch>('upload://snapshot', ({ payload }) => callback(payload));
+  }
+};

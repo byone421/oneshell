@@ -1,0 +1,55 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import type { Server, SshError, SshGateway, SshSession } from '@/domain/entities/server';
+import type { ServerFormValues } from '@/application/dto/server-form';
+
+export const isDesktop = () => '__TAURI_INTERNALS__' in window;
+function desktop() {
+  if (!isDesktop()) throw new Error('SSH 和系统凭据库仅在桌面版可用，请运行 npm run tauri dev。');
+}
+
+export const sshGateway: SshGateway = {
+  async connect(serverId, sessionId) { desktop(); return invoke('ssh_connect', { serverId, sessionId }); },
+  async disconnect(sessionId) { desktop(); return invoke('ssh_disconnect', { sessionId }); },
+  async getStatus(sessionId) { desktop(); return invoke('ssh_get_status', { sessionId }); },
+  async list() { desktop(); return invoke('ssh_list_sessions'); },
+  async confirmHost(sessionId, accept) { desktop(); return invoke('ssh_confirm_host_key', { sessionId, accept }); },
+  async subscribe(callback) {
+    desktop();
+    const unlisten: (() => void)[] = [];
+    try {
+      for (const event of ['ssh://connecting', 'ssh://host-key-required', 'ssh://connected', 'ssh://disconnected', 'ssh://error']) {
+        unlisten.push(await listen<SshSession>(event, ({ payload }) => callback(payload)));
+      }
+    } catch (error) { unlisten.forEach((stop) => stop()); throw error; }
+    return () => unlisten.forEach((stop) => stop());
+  }
+};
+
+export const listServers = () => invoke<Server[]>('server_list');
+export const deleteServer = (serverId: string) => invoke<void>('server_delete', { serverId });
+export function saveServer(server: Server, values: ServerFormValues) {
+  desktop();
+  return invoke<Server>('server_save', { input: { server,
+    password: values.password || null, passphrase: values.passphrase || null,
+    deletePassword: values.deletePassword ?? false, deletePassphrase: values.deletePassphrase ?? false
+  } });
+}
+
+const messages: Record<string, string> = {
+  serverNotFound: '服务器配置不存在', sessionClosed: '会话已关闭',
+  connectionTimeout: '连接超时，请检查地址、端口和网络', networkError: '无法连接 SSH 服务器，请检查网络和 SSH 服务',
+  authenticationFailed: 'SSH 认证失败，请检查用户名和凭据', invalidPrivateKey: '无法读取或解密私钥，请检查路径、格式和口令',
+  hostKeyMismatch: '安全警告：主机密钥已变化，已阻止连接。请通过可信渠道核实服务器身份。',
+  credentialMissing: '系统凭据不存在，请编辑服务器并保存凭据', credentialUnavailable: '系统凭据库不可用，未保存明文凭据',
+  credentialCleanupPending: '系统凭据清理失败；已保留清理记录，请再次保存或删除服务器以重试',
+  databaseError: '本地数据库操作失败', internalError: '内部任务失败'
+};
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const e = error as SshError;
+    return messages[e.code] ?? e.message ?? '操作失败';
+  }
+  return '操作失败，请稍后重试';
+}

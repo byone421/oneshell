@@ -1,0 +1,53 @@
+use crate::domain::{
+    ssh::{Result, SshError},
+    terminal::*,
+};
+use std::sync::Arc;
+
+pub struct TerminalApplication {
+    pub terminals: Arc<dyn Terminals>,
+}
+impl TerminalApplication {
+    pub async fn open(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        size: TerminalSize,
+        output: Arc<dyn TerminalOutput>,
+    ) -> Result<TerminalInfo> {
+        uuid::Uuid::parse_str(channel_id)
+            .map_err(|_| SshError::InvalidInput("终端 ID 无效".into()))?;
+        self.terminals
+            .open(session_id, channel_id, size.validate()?, output)
+            .await
+    }
+    pub async fn write(&self, session_id: &str, channel_id: &str, bytes: Vec<u8>) -> Result<()> {
+        if bytes.len() > 16384 {
+            return Err(SshError::InvalidInput("终端单次输入不能超过 16 KiB".into()));
+        }
+        self.terminals.write(session_id, channel_id, bytes).await
+    }
+    pub async fn resize(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        size: TerminalSize,
+    ) -> Result<()> {
+        self.terminals
+            .resize(session_id, channel_id, size.validate()?)
+            .await
+    }
+    pub async fn acknowledge(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        sequence: u64,
+    ) -> Result<()> {
+        self.terminals
+            .acknowledge(session_id, channel_id, sequence)
+            .await
+    }
+    pub async fn close(&self, session_id: &str, channel_id: &str) -> Result<()> {
+        self.terminals.close(session_id, channel_id).await
+    }
+}
