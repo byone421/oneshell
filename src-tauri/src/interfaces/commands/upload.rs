@@ -42,6 +42,14 @@ pub fn upload_decide(
     app.decide(&batch_id, root_id.as_deref(), &decision)
 }
 #[tauri::command]
+pub async fn upload_resolve(
+    app: State<'_, Arc<UploadApplication>>,
+    batch_id: String,
+    resolution: UploadResolution,
+) -> Result<()> {
+    app.resolve(&batch_id, resolution).await
+}
+#[tauri::command]
 pub fn upload_cancel(
     app: State<'_, Arc<UploadApplication>>,
     batch_id: String,

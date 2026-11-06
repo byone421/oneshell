@@ -42,6 +42,7 @@ pub(super) struct FsState {
     channels: Arc<AtomicUsize>,
     closed: Arc<AtomicUsize>,
     no_posix_rename: Arc<AtomicBool>,
+    write_offsets: Arc<std::sync::Mutex<Vec<u64>>>,
 }
 struct FsHandler {
     state: FsState,
@@ -196,6 +197,18 @@ impl russh_sftp::server::Handler for FsHandler {
         self.files.insert(handle.clone(), file);
         Ok(Handle { id, handle })
     }
+    async fn fstat(&mut self, id: u32, handle: String) -> std::result::Result<Attrs, StatusCode> {
+        let meta = self
+            .files
+            .get(&handle)
+            .ok_or(StatusCode::Failure)?
+            .metadata()
+            .map_err(code)?;
+        let mut attrs = FileAttributes::empty();
+        attrs.size = Some(meta.len());
+        attrs.permissions = Some(0o100644);
+        Ok(Attrs { id, attrs })
+    }
     async fn fsetstat(
         &mut self,
         id: u32,
@@ -217,6 +230,7 @@ impl russh_sftp::server::Handler for FsHandler {
         data: Vec<u8>,
     ) -> std::result::Result<Status, StatusCode> {
         self.state.max_chunk.fetch_max(data.len(), Ordering::SeqCst);
+        self.state.write_offsets.lock().unwrap().push(offset);
         if self.state.slow.load(Ordering::SeqCst) {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
@@ -365,6 +379,7 @@ impl Fixture {
             channels: Arc::default(),
             closed: Arc::default(),
             no_posix_rename: Arc::default(),
+            write_offsets: Arc::default(),
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -464,8 +479,65 @@ impl Fixture {
             local_path: local.to_string_lossy().into(),
             remote_path: remote.into(),
             overwrite: false,
+            resume: false,
         }
     }
+}
+
+#[tokio::test]
+async fn resume_checks_existing_content_and_preserves_mismatches_in_both_directions() {
+    let fixture = Fixture::start().await;
+    let local = tempfile::tempdir().unwrap();
+    let path = local.path().join("resume.txt");
+    let remote = fixture.state.root.join("resume.txt");
+    for direction in [Direction::Upload, Direction::Download] {
+        for (source, target, succeeds) in [
+            (&b"prefix-tail"[..], &b"prefix"[..], true),
+            (&b"prefix-tail"[..], &b"wrong"[..], false),
+            (&b"tiny"[..], &b"too-long-target"[..], false),
+        ] {
+            if direction == Direction::Upload {
+                std::fs::write(&path, source).unwrap();
+                std::fs::write(&remote, target).unwrap();
+            } else {
+                std::fs::write(&remote, source).unwrap();
+                std::fs::write(&path, target).unwrap();
+            }
+            let mut request = fixture.request(direction, &path, "/resume.txt");
+            fixture.state.write_offsets.lock().unwrap().clear();
+            request.resume = true;
+            let inspection = fixture.manager.inspect_transfer(&request).await.unwrap();
+            assert_eq!(inspection.source.size, Some(source.len() as u64));
+            assert_eq!(inspection.target.unwrap().size, Some(target.len() as u64));
+            let transfer = fixture.manager.transfer(request).await.unwrap();
+            let result = fixture.wait(&transfer.transfer_id).await;
+            assert_eq!(
+                result.status == TransferStatus::Completed,
+                succeeds,
+                "{:?}",
+                result.error
+            );
+            let actual = std::fs::read(if direction == Direction::Upload {
+                &remote
+            } else {
+                &path
+            })
+            .unwrap();
+            assert_eq!(actual, if succeeds { source } else { target });
+            if direction == Direction::Upload && succeeds {
+                assert_eq!(
+                    *fixture.state.write_offsets.lock().unwrap(),
+                    vec![target.len() as u64]
+                );
+            }
+        }
+    }
+    assert!(!std::fs::read_dir(local.path()).unwrap().any(|entry| entry
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .ends_with(".part")));
+    fixture.stop().await;
 }
 
 #[tokio::test]

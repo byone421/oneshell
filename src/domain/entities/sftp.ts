@@ -12,8 +12,13 @@ export interface Transfer {
 }
 export interface TransferRequest {
   sessionId: string; direction: Direction; localPath: string; remotePath: string; overwrite: boolean;
+  resume?: boolean;
 }
+export type ConflictAction = 'overwrite' | 'skip' | 'resume' | 'rename';
+export interface TransferInspection { source: RemoteFile; target: RemoteFile | null }
+export interface ConflictResolution { action: ConflictAction; applyAll: boolean; newName?: string }
 export interface SftpGateway {
+  inspect(request: TransferRequest): Promise<TransferInspection>;
   open(sessionId: string, browserId: string): Promise<DirectoryListing>;
   close(browserId: string): Promise<void>;
   list(browserId: string, path: string): Promise<DirectoryListing>;

@@ -5,6 +5,8 @@ use sqlx::{
     Row, SqlitePool,
 };
 use std::{path::Path, str::FromStr};
+mod connection_history;
+mod groups;
 
 pub struct Database {
     pool: SqlitePool,
@@ -38,6 +40,9 @@ impl Database {
         sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, data TEXT NOT NULL)")
             .execute(&pool).await.map_err(db_error)?;
         let database = Self { pool };
+        sqlx::query("CREATE TABLE IF NOT EXISTS connection_history (id TEXT PRIMARY KEY, connected_at INTEGER NOT NULL, data TEXT NOT NULL)")
+            .execute(&database.pool).await.map_err(db_error)?;
+        database.initialize_groups().await?;
         use crate::domain::sftp::{TransferHistory, TransferStatus};
         for mut transfer in database.list_transfers().await? {
             if matches!(
@@ -104,6 +109,19 @@ impl ServerRepository for Database {
     async fn save(&self, server: &Server) -> Result<()> {
         let config = serde_json::to_string(server).map_err(|_| SshError::DatabaseError)?;
         let mut tx = self.pool.begin().await.map_err(db_error)?;
+        if let Some(group_id) = &server.group_id {
+            let exists: i64 =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM server_groups WHERE id = ?)")
+                    .bind(group_id)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(db_error)?;
+            if exists == 0 {
+                return Err(SshError::InvalidInput(
+                    "分组已被删除，请重新选择分组。".into(),
+                ));
+            }
+        }
         sqlx::query("INSERT INTO servers(id, config) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET config = excluded.config")
             .bind(&server.id).bind(config).execute(&mut *tx).await.map_err(db_error)?;
         for reference in [&server.credential_ref, &server.passphrase_ref]

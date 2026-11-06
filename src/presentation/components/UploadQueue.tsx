@@ -22,7 +22,6 @@ function UploadRootRow({ batch, root }: { batch: UploadBatch; root: UploadRoot }
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<UploadPage | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!expanded) return;
@@ -32,7 +31,7 @@ function UploadRootRow({ batch, root }: { batch: UploadBatch; root: UploadRoot }
   }, [batch.id, batch.revision, root.id, offset, expanded]);
   const action = async (run: () => Promise<void>) => {
     setBusy(true); setError(null);
-    try { await run(); setConfirm(false); }
+    try { await run(); }
     catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); }
   };
@@ -46,14 +45,7 @@ function UploadRootRow({ batch, root }: { batch: UploadBatch; root: UploadRoot }
     <div className="sftp-transfer-detail"><span>{formatBytes(root.transferredBytes)} / {formatBytes(root.totalBytes)}{root.progress !== null && ` · ${root.progress.toFixed(0)}%`}</span><span>{formatBytes(Math.round(root.speed))}/s</span></div>
     <div className="upload-counts">{root.completedFiles}/{root.totalFiles} 个文件完成{root.failedFiles > 0 && ` · ${root.failedFiles} 失败`}{root.skippedFiles > 0 && ` · ${root.skippedFiles} 跳过`}{root.cancelledFiles > 0 && ` · ${root.cancelledFiles} 取消`}</div>
     {root.error && <p className="sftp-error">{root.error}</p>}
-    {root.conflicts > 0 && <div className="upload-conflicts">
-      <button className="secondary-button" onClick={() => setConfirm(!confirm)}>处理 {root.conflicts} 个同名文件</button>
-      {confirm && <div role="group" aria-label={`确认 ${root.name} 的同名文件`}><p>目标连接：{batch.sessionId}<br />目标目录：{batch.remoteDirectory}。覆盖仅应用到此任务。</p>
-        <button disabled={busy} onClick={() => void action(() => uploads.decide(batch.id, root.id, 'overwrite'))}>确认覆盖</button>
-        <button disabled={busy} onClick={() => void action(() => uploads.decide(batch.id, root.id, 'skip'))}>跳过同名文件</button>
-        <button disabled={busy} onClick={() => void action(() => uploads.decide(batch.id, null, 'cancel'))}>取消整个批次</button>
-      </div>}
-    </div>}
+    {root.conflicts > 0 && <p className="form-note">{root.conflicts} 个同名文件等待在提示框中处理。</p>}
     {expanded && <div className="upload-items" aria-label={`${root.name} 文件明细`}>
       {page?.items.map((item) => <div className="upload-item" key={item.id}>
         <div className="sftp-transfer-title"><span title={item.remotePath}>{item.relativePath}</span><small>{uploadStatusText[item.status]}</small>{uploadActive(item.status) && <button className="icon-button" aria-label={`取消文件 ${item.relativePath}`} onClick={() => void action(() => uploads.cancel(batch.id, root.id, item.id))}><X size={12} /></button>}</div>

@@ -5,8 +5,8 @@ import { TerminalView } from './TerminalView';
 import { useSshStore } from '@/presentation/stores/ssh-store';
 import { useTerminalStore } from '@/presentation/stores/terminal-store';
 
-export function TerminalWorkspace({ servers, selected, visible, onConfigure, onPanel }: {
-  servers: Server[]; selected: Server | null; visible: boolean; onConfigure: () => void; onPanel: (panel: 'sftp' | 'monitor') => void;
+export function TerminalWorkspace({ servers, selected, visible, onConfigure }: {
+  servers: Server[]; selected: Server | null; visible: boolean; onConfigure: () => void;
 }) {
   const { sessions } = useSshStore();
   const { tabs, activeId, open } = useTerminalStore();
@@ -21,6 +21,6 @@ export function TerminalWorkspace({ servers, selected, visible, onConfigure, onP
   }, [sessions, servers, open, tabs]);
   return <div className="terminal-workspace" hidden={!visible}>
     <div className="connection-stage" hidden={activeId !== null}><ConnectionPanel selected={selected} onConfigure={onConfigure} /></div>
-    {tabs.map((tab) => <TerminalView key={tab.id} tab={tab} active={visible && tab.id === activeId} onPanel={onPanel} />)}
+    {tabs.map((tab) => <TerminalView key={tab.id} tab={tab} active={visible && tab.id === activeId} />)}
   </div>;
 }

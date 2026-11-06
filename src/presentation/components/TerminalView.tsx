@@ -13,17 +13,23 @@ import { useSshStore } from '@/presentation/stores/ssh-store';
 import { useTerminalStore } from '@/presentation/stores/terminal-store';
 
 const useCases = createTerminalUseCases(terminalGateway);
-export function TerminalView({ tab, active, onPanel }: { tab: TerminalTab; active: boolean; onPanel: (panel: 'sftp' | 'monitor') => void }) {
+export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolean }) {
   const element = useRef<HTMLDivElement>(null);
-  const runtime = useRef<{ terminal: Terminal; fit: () => void; search: SearchAddon } | null>(null);
+  const runtime = useRef<{ terminal: Terminal; fit: () => void; search: SearchAddon; sendCommand: (command: string) => boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('正在打开终端…');
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
+  const [command, setCommand] = useState('');
+  const [canSend, setCanSend] = useState(false);
   const [generation, setGeneration] = useState(0);
   const activeRef = useRef(active);
   activeRef.current = active;
   const sessionStatus = useSshStore((s) => s.sessions[tab.sessionId]?.status);
+
+  useEffect(() => {
+    if (sessionStatus === 'disconnected') useTerminalStore.getState().remove(tab.id);
+  }, [sessionStatus, tab.id]);
 
   useEffect(() => {
     if (!element.current) return;
@@ -60,15 +66,15 @@ export function TerminalView({ tab, active, onPanel }: { tab: TerminalTab; activ
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => { void useCases.resize(info, { cols: terminal.cols, rows: terminal.rows }).catch(fail); }, 40);
     };
-    runtime.current = { terminal, fit, search };
+    runtime.current = { terminal, fit, search, sendCommand: (command) => ready && !closed && input.push(new TextEncoder().encode(`${command}\r`)) };
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(container);
-    setError(null); setStatus('正在打开终端…');
+    setError(null); setStatus('正在打开终端…'); setCanSend(false);
     void useCases.open(info, { cols: terminal.cols, rows: terminal.rows }, (packet) => {
       if (disposed || packet.sessionId !== info.sessionId || packet.channelId !== info.channelId) return;
       if (packet.closed) {
-        closed = true; input.dispose();
+        closed = true; input.dispose(); setCanSend(false);
         setStatus(packet.exitCode === null ? '终端已关闭' : `Shell 已退出（${packet.exitCode}）`);
         if (packet.error) setError(packet.error);
         return;
@@ -80,7 +86,7 @@ export function TerminalView({ tab, active, onPanel }: { tab: TerminalTab; activ
       if (disposed) { void useCases.close(info).catch(() => {}); return; }
       ready = true;
       if (!closed) {
-        setStatus('已连接'); fit();
+        setStatus('已连接'); setCanSend(true); fit();
         const focused = document.activeElement;
         if (activeRef.current && !focused?.closest('input, [role="dialog"]')) terminal.focus();
       }
@@ -107,15 +113,24 @@ export function TerminalView({ tab, active, onPanel }: { tab: TerminalTab; activ
       <button onClick={() => void reconnect()}>重连</button>
       <button onClick={() => { runtime.current?.terminal.clear(); runtime.current?.terminal.focus(); }}>清屏</button>
       <button onClick={() => setSearching((s) => !s)}>搜索</button>
-      <button onClick={() => onPanel('sftp')}>SFTP</button>
-      <button onClick={() => onPanel('monitor')}>Monitor</button>
       <span className="toolbar-spacer" /><small>{status}</small>
-      <button onClick={() => useTerminalStore.getState().remove(tab.id)}>关闭终端</button>
       <button onClick={() => void useSshStore.getState().disconnect(tab.sessionId)}>断开 SSH</button>
     </div>
     {searching && <div className="terminal-search"><input autoFocus aria-label="搜索终端输出" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); } if (e.key === 'Escape') { setSearching(false); runtime.current?.terminal.focus(); } }} placeholder="搜索终端输出" /><button onClick={() => find(true)}>上一个</button><button onClick={() => find()}>下一个</button><button onClick={() => { setSearching(false); runtime.current?.search.clearDecorations(); runtime.current?.terminal.focus(); }}>关闭</button></div>}
     {error && <div className="terminal-error" role="alert">{error}</div>}
-    <div ref={element} className="xterm-container" />
-    <div className="terminal-caption">SSH {tab.sessionId.slice(0, 8)} · 关闭终端保留 SSH 连接，断开 SSH 将关闭其全部终端</div>
+    <div className="terminal-surface"><div ref={element} className="xterm-container" /></div>
+    <form className="terminal-command" aria-label="发送终端命令" onSubmit={(event) => {
+      event.preventDefault();
+      if (active && canSend && command.trim() && runtime.current?.sendCommand(command)) {
+        setCommand(''); event.currentTarget.querySelector('input')?.focus();
+      }
+    }}>
+      <span aria-hidden="true">›</span>
+      <input aria-label="终端命令" placeholder="输入命令，按 Enter 发送到当前终端" value={command} disabled={!canSend} autoComplete="off" spellCheck={false}
+        onChange={(event) => setCommand(event.target.value)} onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
+        }} />
+      <button type="submit" disabled={!canSend || !command.trim()}>发送</button>
+    </form>
   </section>;
 }

@@ -10,6 +10,7 @@ import '../src/presentation/styles/index.css';
 type Stream = { info: TerminalInfo; output: (packet: TerminalPacket) => void; sequence: number; remaining: number; started: number };
 const streams = new Map<string, Stream>();
 const encoder = new TextEncoder();
+const writes: { sessionId: string; channelId: string; text: string }[] = [];
 let report = (_text: string) => {};
 let frames = 0;
 let largestFrameGap = 0;
@@ -32,6 +33,7 @@ Object.assign(terminalGateway, {
     return info;
   },
   async write(info: TerminalInfo, bytes: Uint8Array) {
+    writes.push({ ...info, text: new TextDecoder().decode(bytes) });
     const stream = streams.get(info.channelId);
     if (stream) emit(stream, bytes);
   },
@@ -50,6 +52,25 @@ Object.assign(terminalGateway, {
 
 useTerminalStore.getState().open('fixture-a', 'server-a', '测试 A');
 useTerminalStore.getState().open('fixture-b', 'server-b', '测试 B');
+declare global {
+  interface Window {
+    terminalFixture: {
+      writes: typeof writes;
+      openShared: () => void;
+      closeShell: () => void;
+    };
+  }
+}
+window.terminalFixture = {
+  writes,
+  openShared: () => useTerminalStore.getState().open('fixture-a', 'server-a', '测试 A 共用'),
+  closeShell: () => {
+    const tab = useTerminalStore.getState().tabs.find((tab) => tab.id === useTerminalStore.getState().activeId);
+    for (const stream of streams.values()) {
+      if (stream.info.sessionId === tab?.sessionId) stream.output({ ...stream.info, sequence: ++stream.sequence, data: [], closed: true, exitCode: 0, error: null });
+    }
+  }
+};
 function App() {
   const { tabs, activeId, select } = useTerminalStore();
   const [result, setResult] = useState('等待测试');
@@ -69,7 +90,7 @@ function App() {
     <strong>阶段三 UI 测试夹具：模拟 IPC，非真实 SSH</strong>
     <div>{tabs.map((tab) => <button key={tab.id} onClick={() => select(tab.id)}>{tab.title}</button>)} <button onClick={bulk}>渲染 1 MiB 输出</button></div>
     <output>{result}</output>
-    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>{tabs.map((tab) => <TerminalView key={tab.id} tab={tab} active={activeId === tab.id} onPanel={(panel) => setResult(`${panel} 占位面板`)} />)}</div>
+    <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>{tabs.map((tab) => <TerminalView key={tab.id} tab={tab} active={activeId === tab.id} />)}</div>
   </div>;
 }
 createRoot(document.getElementById('root')!).render(<App />);

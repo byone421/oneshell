@@ -1,3 +1,4 @@
+use crate::domain::connection_history::{ConnectionHistory, ConnectionRecord};
 use crate::domain::ssh::*;
 use serde::Deserialize;
 use std::{collections::HashMap, sync::Arc, time::Duration};
@@ -8,6 +9,7 @@ pub struct SshApplication {
     pub credentials: Arc<dyn CredentialStore>,
     pub hosts: Arc<dyn HostKeyRepository>,
     pub sessions: Arc<dyn SshSessions>,
+    history: Arc<dyn ConnectionHistory>,
     configuration: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
@@ -29,12 +31,14 @@ impl SshApplication {
         credentials: Arc<dyn CredentialStore>,
         hosts: Arc<dyn HostKeyRepository>,
         sessions: Arc<dyn SshSessions>,
+        history: Arc<dyn ConnectionHistory>,
     ) -> Self {
         Self {
             servers,
             credentials,
             hosts,
             sessions,
+            history,
             configuration: tokio::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -142,7 +146,7 @@ impl SshApplication {
         let prepare = async {
             let _configuration = self.server_lock(server_id).await;
             let server = self.servers.get(server_id).await?;
-            let options = SshConnectionOptions::from(server);
+            let options = SshConnectionOptions::from(server.clone());
             let password = if options.auth_type == AuthType::Password {
                 Some(
                     self.credentials
@@ -171,17 +175,46 @@ impl SshApplication {
                     password,
                     passphrase,
                 },
+                server,
             ))
         };
+        let mut connected_server = None;
         let result = match tokio::time::timeout(Duration::from_secs(10), prepare).await {
-            Ok(Ok((options, secrets))) => self.sessions.establish(id, options, secrets).await,
+            Ok(Ok((options, secrets, server))) => {
+                connected_server = Some(server);
+                self.sessions.establish(id, options, secrets).await
+            }
             Ok(Err(e)) => Err(e),
             Err(_) => Err(SshError::CredentialUnavailable),
         };
         if let Err(e) = &result {
             self.sessions.fail(id, e.clone()).await;
         }
+        if let (Ok(session), Some(server)) = (&result, connected_server) {
+            if let Some(connected_at) = session.connected_at {
+                let record = ConnectionRecord {
+                    id: session.session_id.clone(),
+                    server_id: server.id,
+                    server_name: server.name,
+                    host: server.host,
+                    port: server.port,
+                    username: server.username,
+                    connected_at,
+                };
+                if let Err(error) = self.history.record(&record).await {
+                    tracing::error!(%error, "Failed to save connection history");
+                }
+            }
+        }
         result
+    }
+
+    pub async fn list_connection_history(&self) -> Result<Vec<ConnectionRecord>> {
+        self.history.list().await
+    }
+
+    pub async fn clear_connection_history(&self) -> Result<()> {
+        self.history.clear().await
     }
 
     async fn server_lock(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {

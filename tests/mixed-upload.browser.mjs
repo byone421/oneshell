@@ -6,9 +6,19 @@ export async function checkMixedUpload(browser, baseUrl = 'http://127.0.0.1:1420
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   const page = await context.newPage(); const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  const startUpload = async (conflictExpected = true) => {
+    await page.getByRole('dialog', { name: '确认上传' }).getByRole('button', { name: '开始上传' }).click();
+    if (conflictExpected) {
+      const dialog = page.getByRole('dialog', { name: '上传文件已存在' });
+      await dialog.getByRole('combobox', { name: '冲突操作' }).selectOption('skip');
+      await dialog.getByRole('checkbox', { name: '全部应用' }).check();
+      await dialog.getByRole('button', { name: '确定', exact: true }).click();
+      await dialog.waitFor({ state: 'detached' });
+    }
+  };
   try {
     await page.goto(`${baseUrl}/tests/sftp-ui.html`);
-    await page.getByRole('button', { name: 'SFTP', exact: true }).first().click();
+    await page.getByRole('button', { name: '文件', exact: true }).click();
     await page.getByRole('textbox', { name: '远程路径' }).waitFor();
     const local = page.getByRole('listbox', { name: '本地文件列表' });
     await local.getByRole('option', { name: '项目 文件', exact: true }).waitFor();
@@ -22,7 +32,7 @@ export async function checkMixedUpload(browser, baseUrl = 'http://127.0.0.1:1420
     assert.equal(await local.getByRole('option', { selected: true }).count(), 2);
     assert.equal(await page.getByRole('textbox', { name: '本地路径' }).inputValue(), '/local');
     await page.getByRole('button', { name: '上传选中项', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '否', exact: true }).click();
+    await startUpload();
     await page.waitForFunction(() => window.sftpFixture.batches().length === 1);
     const batch = await page.evaluate(() => window.sftpFixture.batches()[0]);
     assert.equal(batch.sessionId, 'session-a'); assert.equal(batch.remoteDirectory, '/home/a');
@@ -43,33 +53,29 @@ export async function checkMixedUpload(browser, baseUrl = 'http://127.0.0.1:1420
 
     await page.getByRole('button', { name: '关闭文件面板', exact: true }).click();
     await page.getByRole('tab', { name: 'B', exact: true }).click();
-    await page.getByRole('button', { name: 'SFTP', exact: true }).first().click();
+    await page.getByRole('button', { name: '文件', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('input[aria-label="远程路径"]')?.value === '/srv/b');
     assert.equal(await page.getByRole('textbox', { name: '本地路径' }).inputValue(), '/local');
-    const original = page.locator(`[data-root-id="${folder.id}"]`);
-    await original.getByRole('button', { name: '处理 1 个同名文件', exact: true }).click();
-    await original.getByRole('group', { name: '确认 项目 文件 的同名文件' }).getByText(/session-a/).waitFor();
-    await original.getByRole('button', { name: '跳过同名文件', exact: true }).click();
-    await page.waitForFunction(() => window.sftpFixture.calls.some((c) => c.method === 'decide:skip'));
+    assert.equal(await page.evaluate((batchId) => window.sftpFixture.calls.find((call) => call.method === 'resolve:skip')?.path === batchId, batch.id), true);
 
     await local.getByRole('option', { name: 'plain.txt', exact: true }).click();
     await page.keyboard.press('Control+a');
     assert.equal(await local.getByRole('option', { selected: true }).count(), 3);
     await page.getByRole('button', { name: '上传选中项', exact: true }).click();
-    await page.getByRole('dialog').getByRole('button', { name: '否', exact: true }).click();
+    await startUpload();
     await page.waitForFunction(() => window.sftpFixture.batches().length === 2);
     assert.equal((await page.evaluate(() => window.sftpFixture.batches()[0])).roots.length, 3);
     await local.getByRole('option', { name: '项目 文件', exact: true }).click();
     await local.getByRole('option', { name: 'plain.txt', exact: true }).click({ modifiers: ['Shift'] });
     assert.equal(await local.getByRole('option', { selected: true }).count(), 3);
     await local.getByRole('option', { name: '项目 文件', exact: true }).dragTo(page.getByRole('button', { name: '目录 文件', exact: true }));
-    await page.getByRole('dialog').getByRole('button', { name: '否', exact: true }).click();
+    await startUpload();
     await page.waitForFunction(() => window.sftpFixture.batches().length === 3);
     const drop = await page.evaluate(() => window.sftpFixture.calls.filter((c) => c.method === 'uploadCreate').at(-1).uploadRequest);
     assert.equal(drop.sessionId, 'session-b'); assert.equal(drop.remoteDirectory, '/srv/b/目录 文件'); assert.equal(drop.localPaths.length, 3);
     await local.getByRole('option', { name: 'plain.txt', exact: true }).click();
     await local.getByRole('option', { name: 'plain.txt', exact: true }).dragTo(page.locator('.sftp-browser .file-pane-heading'));
-    await page.getByRole('dialog').getByRole('button', { name: '否', exact: true }).click();
+    await startUpload(false);
     await page.waitForFunction(() => window.sftpFixture.batches().length === 4);
     const currentDrop = await page.evaluate(() => window.sftpFixture.calls.filter((c) => c.method === 'uploadCreate').at(-1).uploadRequest);
     assert.equal(currentDrop.remoteDirectory, '/srv/b'); assert.equal(currentDrop.localPaths.join('|'), '/local/plain.txt');

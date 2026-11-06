@@ -13,9 +13,47 @@ struct TestHandler {
     attempts: Arc<AtomicUsize>,
     terminal_mode: Arc<AtomicUsize>,
     closed: Arc<AtomicUsize>,
+    execs: Arc<AtomicUsize>,
 }
 impl russh::server::Handler for TestHandler {
     type Error = russh::Error;
+    async fn exec_request(
+        &mut self,
+        channel: russh::ChannelId,
+        command: &[u8],
+        session: &mut russh::server::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        assert!(command.starts_with(b"/bin/sh -c 'export LC_ALL=C; set -e; "));
+        assert!(command.ends_with(b"cat /proc/loadavg'"));
+        let sequence = self.execs.fetch_add(1, Ordering::SeqCst);
+        let mode = self.terminal_mode.load(Ordering::SeqCst);
+        if mode == 12 {
+            session.channel_failure(channel)?;
+            return Ok(());
+        }
+        session.channel_success(channel)?;
+        if mode == 13 {
+            return Ok(());
+        } // Stalled command, until monitor cancellation.
+        let sample = crate::infrastructure::monitor::tests::SAMPLE
+            .replace("100.00 99.00", &format!("{}.00 99.00", 100 + sequence * 4))
+            .replace(
+                "cpu 100 20 30 400",
+                &format!("cpu {} 20 30 {}", 100 + sequence * 20, 400 + sequence * 20),
+            )
+            .replace("eth0: 1000", &format!("eth0: {}", 1000 + sequence * 400));
+        if mode == 14 {
+            session.data(channel, b"partial output".to_vec())?;
+        } else if mode != 11 {
+            for chunk in sample.as_bytes().chunks(97) {
+                session.data(channel, chunk.to_vec())?;
+            }
+        }
+        session.exit_status_request(channel, if mode == 11 { 64 } else { 0 })?;
+        session.eof(channel)?;
+        session.close(channel)?;
+        Ok(())
+    }
     async fn channel_open_session(
         &mut self,
         _: russh::Channel<russh::server::Msg>,
@@ -125,6 +163,7 @@ pub(super) struct TestServer {
     attempts: Arc<AtomicUsize>,
     pub(super) terminal_mode: Arc<AtomicUsize>,
     pub(super) closed: Arc<AtomicUsize>,
+    pub(super) execs: Arc<AtomicUsize>,
     cancel: CancellationToken,
     task: tokio::task::JoinHandle<()>,
 }
@@ -139,12 +178,14 @@ impl TestServer {
         let attempts = Arc::new(AtomicUsize::new(0));
         let terminal_mode = Arc::new(AtomicUsize::new(0));
         let closed = Arc::new(AtomicUsize::new(0));
+        let execs = Arc::new(AtomicUsize::new(0));
         let cancel = CancellationToken::new();
         let task = {
             let key = key.clone();
             let attempts = attempts.clone();
             let terminal_mode = terminal_mode.clone();
             let closed = closed.clone();
+            let execs = execs.clone();
             let cancel = cancel.clone();
             tokio::spawn(async move {
                 let mut tasks = tokio::task::JoinSet::new();
@@ -155,7 +196,7 @@ impl TestServer {
                             let (stream, _) = accepted.unwrap();
                             let config = Arc::new(russh::server::Config { keys: vec![key.lock().unwrap().clone()],
                                 auth_rejection_time: Duration::ZERO, auth_rejection_time_initial: Some(Duration::ZERO), ..Default::default() });
-                            let handler = TestHandler { accepted_key: accepted_key.clone(), attempts: attempts.clone(), terminal_mode: terminal_mode.clone(), closed: closed.clone() };
+                            let handler = TestHandler { accepted_key: accepted_key.clone(), attempts: attempts.clone(), terminal_mode: terminal_mode.clone(), closed: closed.clone(), execs: execs.clone() };
                             let cancel = cancel.clone();
                             tasks.spawn(async move {
                                 let running = tokio::select! { _ = cancel.cancelled() => return, result = russh::server::run_stream(config, stream, handler) => result };
@@ -180,6 +221,7 @@ impl TestServer {
             attempts,
             terminal_mode,
             closed,
+            execs,
             cancel,
             task,
         }
@@ -322,6 +364,86 @@ async fn encrypted_private_key_wrong_key_and_wrong_passphrase() {
             .await,
         Err(SshError::AuthenticationFailed)
     ));
+    manager.shutdown().await;
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn application_records_only_successful_connections_including_host_confirmation() {
+    use crate::application::use_cases::ssh::{ConnectServerUseCase, SshApplication};
+    use crate::infrastructure::database::Database;
+    struct NoCredentials;
+    #[async_trait]
+    impl CredentialStore for NoCredentials {
+        async fn read(&self, _: &str) -> Result<zeroize::Zeroizing<String>> {
+            Err(SshError::CredentialMissing)
+        }
+        async fn write(&self, _: &str, _: zeroize::Zeroizing<String>) -> Result<()> {
+            unreachable!()
+        }
+        async fn delete(&self, _: &str) -> Result<()> {
+            unreachable!()
+        }
+    }
+    let key = new_key();
+    let fixture = TestServer::start(key.public_key().clone()).await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("key");
+    key.write_openssh_file(&path, LineEnding::LF).unwrap();
+    let db = Arc::new(
+        Database::open(&directory.path().join("recent.db"))
+            .await
+            .unwrap(),
+    );
+    let manager = Arc::new(SessionManager::new(db.clone(), Arc::new(Events::default())));
+    let app = SshApplication::new(
+        db.clone(),
+        Arc::new(NoCredentials),
+        db.clone(),
+        manager.clone(),
+        db.clone(),
+    );
+    let config: Server = serde_json::from_value(serde_json::json!({
+        "id": uuid::Uuid::new_v4().to_string(), "name": "Test", "host": "127.0.0.1",
+        "port": fixture.port, "username": "test", "authType": "privateKey",
+        "privateKeyPath": path.to_string_lossy(), "sortOrder": 0, "createdAt": "test", "updatedAt": "test"
+    })).unwrap();
+    db.save(&config).await.unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let pending = ConnectServerUseCase::execute(&app, &config.id, &id)
+        .await
+        .unwrap();
+    assert_eq!(pending.status, SshConnectionStatus::VerifyingHost);
+    assert!(app.list_connection_history().await.unwrap().is_empty());
+    let connected = app.confirm_host_key(&id, true).await.unwrap();
+    let records = app.list_connection_history().await.unwrap();
+    assert_eq!(records.len(), 1);
+    assert_eq!(Some(records[0].connected_at), connected.connected_at);
+    assert_eq!(records[0].server_name, config.name);
+    assert_eq!(records[0].id, id);
+    assert!(connected.connected_at.is_some());
+    manager.disconnect(&id).await.unwrap();
+    let second = ConnectServerUseCase::execute(&app, &config.id, &uuid::Uuid::new_v4().to_string())
+        .await
+        .unwrap();
+    assert_eq!(second.status, SshConnectionStatus::Connected);
+    let records = app.list_connection_history().await.unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(Some(records[0].connected_at), second.connected_at);
+    new_key().write_openssh_file(&path, LineEnding::LF).unwrap();
+    assert!(matches!(
+        ConnectServerUseCase::execute(&app, &config.id, &uuid::Uuid::new_v4().to_string()).await,
+        Err(SshError::AuthenticationFailed)
+    ));
+    let records = app.list_connection_history().await.unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(Some(records[0].connected_at), second.connected_at);
+    app.delete_server(&config.id).await.unwrap();
+    let records = app.list_connection_history().await.unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0].server_name, config.name);
+    app.clear_connection_history().await.unwrap();
+    assert!(app.list_connection_history().await.unwrap().is_empty());
     manager.shutdown().await;
     fixture.stop().await;
 }

@@ -22,11 +22,10 @@ export function ConnectionPanel({ selected, onConfigure }: { selected: Server | 
         <span className={`status-dot ${session.status}`} />
         <div><strong>{statusLabels[session.status]}</strong><small>会话 {session.sessionId.slice(0, 8)}</small>
           {session.error && <p className="connection-error">{errorMessage(session.error)}</p>}</div>
-        {session.status === 'connected' && <button className="secondary-button" onClick={() => useTerminalStore.getState().open(session.sessionId, session.serverId, selected?.name ?? 'SSH')}>新建终端</button>}
+        {session.status === 'connected' && <button className="secondary-button" onClick={() => useTerminalStore.getState().focusSession(session.sessionId, session.serverId, selected?.name ?? 'SSH')}>回到终端</button>}
         {activeSession(session) && <button className="secondary-button" onClick={() => void disconnect(session.sessionId)}>{session.status === 'connected' ? '断开连接' : '取消连接'}</button>}
       </div>)}
     </div>
-    <p className="form-note">连接成功后自动打开终端。SFTP 和监控尚未实现。</p>
   </div>;
 }
 

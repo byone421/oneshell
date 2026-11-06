@@ -14,7 +14,15 @@ export function localSelection(files: LocalEntry[], selected: string[], anchor: 
   return selected.includes(path) ? selected.filter((p) => p !== path) : [...selected, path];
 }
 export const createUploadUseCases = (gateway: UploadGateway) => ({
+  resolve: (...args: Parameters<UploadGateway['resolve']>) => gateway.resolve(...args),
   localList: (...args: Parameters<UploadGateway['localList']>) => gateway.localList(...args),
+  async openLocalDirectory(path?: string) {
+    if (path) {
+      try { return await gateway.localList(path); }
+      catch { /* Invalid or inaccessible initial directories use the default. */ }
+    }
+    return gateway.localList(null);
+  },
   create: (...args: Parameters<UploadGateway['create']>) => gateway.create(...args),
   list: () => gateway.list(),
   items: (...args: Parameters<UploadGateway['items']>) => gateway.items(...args),

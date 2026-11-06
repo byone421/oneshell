@@ -1,14 +1,12 @@
 import { create } from 'zustand';
-import type { Server, ServerGroup } from '@/domain/entities/server';
+import type { Server, ServerGroup, ServerGroupInput } from '@/domain/entities/server';
 import type { ServerFormValues } from '@/application/dto/server-form';
 import { createServerService } from '@/application/services/server-service';
+import { createGroupUseCases } from '@/application/use-cases/server-groups';
+import { groupRepository } from '@/infrastructure/api/group-api';
 import { isDesktop, listServers, saveServer, deleteServer, errorMessage } from '@/infrastructure/api/ssh-api';
 
 const now = new Date().toISOString();
-const groups: ServerGroup[] = [
-  { id: 'production', name: '生产环境', sortOrder: 0, createdAt: now, updatedAt: now },
-  { id: 'personal', name: '个人设备', sortOrder: 1, createdAt: now, updatedAt: now }
-];
 
 const initialServers: Server[] = [
   { id: 'demo-prod', groupId: 'production', name: 'API 网关', host: 'api.example.com', port: 22, username: 'deploy', authType: 'privateKey', remark: '演示服务器', sortOrder: 0, createdAt: now, updatedAt: now },
@@ -22,6 +20,9 @@ interface ServerState {
   selectedId: string | null;
   error: string | null;
   load: () => Promise<void>;
+  addGroup: (input: ServerGroupInput) => Promise<ServerGroup>;
+  updateGroup: (id: string, input: ServerGroupInput) => Promise<void>;
+  removeGroup: (id: string) => Promise<void>;
   add: (values: ServerFormValues) => Promise<void>;
   update: (id: string, values: ServerFormValues) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -29,15 +30,31 @@ interface ServerState {
 }
 
 const service = createServerService();
+const groupUseCases = createGroupUseCases(groupRepository);
 export const useServerStore = create<ServerState>((set, get) => ({
   servers: isDesktop() ? [] : initialServers,
-  groups,
+  groups: [],
   selectedId: null,
   error: null,
   load: async () => {
-    if (!isDesktop()) return;
-    try { set({ servers: await listServers(), error: null }); }
+    try {
+      const [servers, groups] = await Promise.all([isDesktop() ? listServers() : Promise.resolve(get().servers), groupUseCases.list()]);
+      set({ servers, groups, error: null });
+    }
     catch (e) { set({ error: errorMessage(e) }); }
+  },
+  addGroup: async (input) => {
+    const group = await groupUseCases.create(input);
+    set((state) => ({ groups: [...state.groups, group] }));
+    return group;
+  },
+  updateGroup: async (id, input) => {
+    const group = await groupUseCases.update(id, input);
+    set((state) => ({ groups: state.groups.map((g) => g.id === id ? group : g) }));
+  },
+  removeGroup: async (id) => {
+    await groupUseCases.remove(id);
+    set((state) => ({ groups: state.groups.filter((g) => g.id !== id), servers: state.servers.map((server) => server.groupId === id ? { ...server, groupId: null, updatedAt: new Date().toISOString() } : server) }));
   },
   add: async (values) => {
     let server = service.create(values);

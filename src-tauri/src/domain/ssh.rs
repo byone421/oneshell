@@ -13,6 +13,10 @@ pub enum SshError {
     SessionClosed,
     #[error("终端通道已关闭或请求被拒绝")]
     TerminalError,
+    #[error("监控采集失败，请检查 Linux 系统接口、命令权限和 SSH 连接")]
+    MonitorError,
+    #[error("当前仅支持 Linux 远程服务器监控")]
+    MonitorUnsupported,
     #[error("SFTP 操作失败，请检查权限、路径和连接")]
     SftpError,
     #[error("文件传输失败，请检查连接、文件权限及可用磁盘空间")]
@@ -68,6 +72,8 @@ pub struct Server {
     pub pending_credential_deletions: Vec<String>,
     pub group_id: Option<String>,
     pub remark: Option<String>,
+    pub sftp_local_path: Option<String>,
+    pub sftp_remote_path: Option<String>,
     pub sort_order: i32,
     pub created_at: String,
     pub updated_at: String,

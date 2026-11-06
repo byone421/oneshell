@@ -1,5 +1,8 @@
+pub mod connection_history;
 pub mod entities;
+pub mod monitor;
 pub mod repositories;
+pub mod server_group;
 pub mod services;
 pub mod sftp;
 pub mod ssh;

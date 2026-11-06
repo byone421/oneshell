@@ -8,6 +8,8 @@ export interface ServerFormValues {
   authType: AuthType;
   groupId: string | null;
   remark: string;
+  sftpLocalPath?: string;
+  sftpRemotePath?: string;
   privateKeyPath?: string;
   password?: string;
   passphrase?: string;

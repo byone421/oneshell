@@ -10,15 +10,34 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const dock = page.getByRole('complementary', { name: 'SFTP 文件管理' });
+  const filesButton = page.getByRole('button', { name: '文件', exact: true });
+  const monitorButton = page.getByRole('button', { name: '监控', exact: true });
   const path = page.getByRole('textbox', { name: '远程路径' });
   const tab = (name) => page.getByRole('tab', { name, exact: true });
   const opens = () => page.evaluate(() => window.sftpFixture.calls.filter((c) => c.method === 'open').length);
   const expectPath = (expected) => page.waitForFunction((expected) => document.querySelector('input[aria-label="远程路径"]')?.value === expected, expected);
   const navigate = async (target) => { await path.fill(target); await path.press('Enter'); await expectPath(target); };
-  const open = () => page.getByRole('button', { name: 'SFTP', exact: true }).first().click();
+  const open = () => filesButton.click();
   try {
     await page.goto(`${baseUrl}/tests/sftp-ui.html`);
+    await tab('A1').click();
+    await filesButton.waitFor();
+    assert.equal(await filesButton.count(), 1);
+    assert.equal(await monitorButton.count(), 1);
+    assert.equal(await page.locator('.secondary-nav button').count(), 2);
+    assert.equal(await page.locator('.terminal-toolbar').getByRole('button', { name: /^(SFTP|Monitor)$/ }).count(), 0);
+    assert.equal(await page.locator('.terminal-toolbar').getByRole('button', { name: '关闭终端', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: '断开 SSH', exact: true }).count(), 1);
+    await open();
+    assert.equal(await filesButton.getAttribute('aria-pressed'), 'true');
+    await open();
+    assert.equal(await dock.count(), 0, 'the same button closes the panel');
+    await page.keyboard.press('Control+Shift+F');
+    await expectPath('/home/a');
+    await page.keyboard.press('Control+Shift+F');
+    assert.equal(await dock.count(), 0, 'keyboard shortcuts use the same toggle');
     await open(); await expectPath('/home/a');
+    assert.match(await dock.locator('.panel-heading').innerText(), /文件 · 服务器 A/);
     assert.equal(await page.getByRole('combobox', { name: 'SFTP SSH 会话' }).count(), 0);
     assert.equal(Math.round((await dock.boundingBox()).width), 480);
     await navigate('/home/a/目录 文件');
@@ -28,6 +47,7 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
     await tab('A2').click(); await expectPath('/home/a2');
     await navigate('/home/a2/another');
     await tab('B').click(); await expectPath('/srv/b');
+    assert.match(await dock.locator('.panel-heading').innerText(), /文件 · 服务器 B/);
     assert.match(await dock.locator('.sftp-session').innerText(), /服务器 B/);
     await tab('A1').click(); await expectPath('/home/a/目录 文件');
     await page.locator('.terminal-view:not([hidden]) .xterm-helper-textarea').focus();
@@ -48,6 +68,9 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
     await expectPath('/srv/b');
     await page.evaluate(() => window.sftpFixture.delayList(0));
     await page.getByRole('button', { name: '服务器', exact: true }).click();
+    assert.equal(await filesButton.isDisabled(), true);
+    assert.equal(await monitorButton.isDisabled(), true);
+    assert.equal(await filesButton.getAttribute('title'), '请先连接服务器');
     await page.getByText('请选择终端标签，文件面板将跟随当前终端。', { exact: true }).waitFor();
     assert.equal(await path.count(), 0, 'selected sidebar server is not a fallback connection');
     await tab('A1').click(); await expectPath('/home/a/目录 文件');
@@ -108,8 +131,10 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
     await page.reload(); await open(); await expectPath('/home/a');
     assert.equal(await page.locator('.workspace-split').getAttribute('data-sftp-position'), 'bottom');
     await page.evaluate(() => window.sftpFixture.disconnect('session-a'));
-    await page.getByText('SFTP 文件管理需要桌面版。', { exact: true }).waitFor();
-    assert.equal(await path.count(), 0); // B stays connected but must not replace A.
+    await expectPath('/home/a2');
+    assert.equal(await tab('A1').count(), 0);
+    assert.equal(await tab('A共用').count(), 0);
+    assert.equal(await monitorButton.isEnabled(), true);
     await tab('B').click(); await expectPath('/srv/b');
     await page.getByRole('button', { name: '关闭终端 B', exact: true }).click();
     await expectPath('/home/a2');
@@ -129,8 +154,46 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
       }
       if (screenshotDirectory && width === 390) await page.screenshot({ path: `${screenshotDirectory}/sftp-dock-narrow.png` });
     }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`${baseUrl}/tests/monitor-ui.html`);
+    const monitor = page.getByRole('complementary', { name: '服务器监控' });
+    await monitorButton.click();
+    await monitor.waitFor();
+    assert.equal(await monitorButton.getAttribute('aria-pressed'), 'true');
+    assert.match(await monitor.locator('.panel-heading').innerText(), /监控 · 服务器 A/);
+    await tab('B').click();
+    await page.waitForFunction(() => document.querySelector('.monitor-panel .panel-title')?.textContent === '监控 · 服务器 B');
+    assert.match(await monitor.locator('.monitor-server strong').innerText(), /服务器 B/);
+    await open(); await expectPath('/srv/b');
+    assert.equal(await monitor.count(), 0, 'file and monitor panels are mutually exclusive');
+    assert.equal(await monitorButton.getAttribute('aria-pressed'), 'false');
+    await page.keyboard.press('Control+Shift+M');
+    await monitor.waitFor();
+    assert.equal(await dock.count(), 0);
+    await page.keyboard.press('Control+Shift+M');
+    assert.equal(await monitor.count(), 0);
+    await monitorButton.click();
+    await page.evaluate(() => window.sftpFixture.disconnect('session-b'));
+    await page.waitForFunction(() => !document.querySelector('.terminal-view[aria-label="B 终端"]'));
+    assert.equal(await tab('B').count(), 0, 'disconnection closes the session tab');
+    assert.equal(await tab('A2').getAttribute('aria-selected'), 'true');
+    assert.equal(await filesButton.isEnabled(), true, 'another connected session stays usable');
+    await page.getByRole('button', { name: '关闭监控面板', exact: true }).click();
+    await page.evaluate(() => window.sftpFixture.disconnect('session-a'));
+    await page.waitForFunction(() => !document.querySelector('.terminal-view[aria-label="A1 终端"]') && !document.querySelector('.terminal-view[aria-label="A共用 终端"]'));
+    assert.equal(await tab('A1').count(), 0);
+    assert.equal(await tab('A共用').count(), 0, 'all tabs sharing the disconnected SSH close');
+    assert.equal(await tab('A2').count(), 1, 'an independent SSH to the same server stays open');
+    await page.evaluate(() => window.sftpFixture.disconnect('session-a2'));
+    await page.waitForFunction(() => document.querySelector('.tool-toggle[aria-label="监控"]')?.disabled);
+    assert.equal(await page.getByRole('tab').count(), 0, 'disconnecting the last SSH returns to the server view');
+    assert.equal(await filesButton.isDisabled(), true);
+    await page.keyboard.press('Control+Shift+F');
+    await page.keyboard.press('Control+Shift+M');
+    assert.equal(await dock.count(), 0, 'shortcuts cannot reopen tools on a disconnected terminal');
+    assert.equal(await monitor.count(), 0);
     assert.deepEqual(errors, []);
-    return { result: 'passed', checks: 'terminal following, session paths, stale replies, visibility, position persistence, drag resizing, channel reuse, PTY resize, narrow layout, overlays, transfer isolation' };
+    return { result: 'passed', checks: 'unified tool navigation, toggles and shortcuts, connection guards, panel server titles, terminal following, session paths, stale replies, visibility, position persistence, drag resizing, channel reuse, PTY resize, narrow layout, overlays, transfer isolation' };
   } finally { await context.close(); }
 }
 

@@ -144,6 +144,11 @@ impl LocalFiles for NativeLocalFiles {
                     local_path: text(&path)?,
                     relative_path: relative,
                     size: attrs.len(),
+                    modified_at: attrs
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|time| time.as_secs()),
                 });
             } else {
                 return Err(SshError::InvalidInput(format!(

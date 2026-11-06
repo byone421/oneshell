@@ -23,6 +23,7 @@ pub struct UploadSourceFile {
     pub local_path: String,
     pub relative_path: String,
     pub size: u64,
+    pub modified_at: Option<u64>,
 }
 pub struct UploadSource {
     pub is_directory: bool,
@@ -57,6 +58,18 @@ pub struct UploadItem {
     pub status: String,
     pub error: Option<String>,
     pub transfer_id: Option<String>,
+    pub source: Option<super::sftp::RemoteFile>,
+    pub target: Option<super::sftp::RemoteFile>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UploadResolution {
+    pub root_id: String,
+    pub item_id: String,
+    pub action: super::sftp::ConflictAction,
+    pub apply_all: bool,
+    pub new_name: Option<String>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

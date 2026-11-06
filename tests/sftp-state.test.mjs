@@ -52,3 +52,76 @@ test('local refresh preserves selection and cannot supersede navigation or apply
   finishRefresh(); await refresh;
   assert.equal(useLocalStore.getState().listing.path, '/c');
 });
+
+test('local initial directories follow server settings without resetting navigation on reopen or applying stale replies', async () => {
+  const { uploads, useLocalStore } = await store('src/presentation/stores/upload-store.ts');
+  const listing = (path) => ({ path: path ?? '/default', files: [], roots: ['/'], parent: '/' });
+  const calls = [];
+  uploads.localList = async (path) => { calls.push(path); return listing(path); };
+  uploads.openLocalDirectory = uploads.localList;
+  await useLocalStore.getState().open('a', '/a');
+  assert.equal(useLocalStore.getState().listing.path, '/a');
+  await useLocalStore.getState().load('/a/child');
+  await useLocalStore.getState().open('a', '/a');
+  assert.equal(useLocalStore.getState().listing.path, '/a/child');
+  assert.deepEqual(calls, ['/a', '/a/child']);
+  await useLocalStore.getState().open('b', '/b');
+  assert.equal(useLocalStore.getState().listing.path, '/b');
+  await useLocalStore.getState().open('b', '/changed');
+  assert.equal(useLocalStore.getState().listing.path, '/changed');
+  let finish;
+  uploads.openLocalDirectory = (path) => new Promise((resolve) => { finish = () => resolve(listing(path)); });
+  const old = useLocalStore.getState().open('a', '/slow');
+  uploads.openLocalDirectory = async (path) => listing(path);
+  await useLocalStore.getState().open('b', '/current');
+  finish(); await old;
+  assert.equal(useLocalStore.getState().listing.path, '/current');
+});
+
+test('download decisions keep batch scope, include late conflicts, and preserve the original connection and destination', async () => {
+  const { sftp, useTransferStore } = await store('src/presentation/stores/transfer-store.ts');
+  const calls = [];
+  sftp.inspect = async () => ({ source: { size: 20 }, target: { size: 10 } });
+  sftp.start = async (request) => {
+    calls.push(request);
+    if (!request.overwrite && !request.resume && !request.localPath.endsWith('.renamed')) throw { code: 'fileExists' };
+    return { transferId: crypto.randomUUID(), status: 'queued', transferredBytes: 0 };
+  };
+  sftp.resolveTarget = async (request, newName) => ({ ...request, localPath: `/original/${newName ?? 'auto.renamed'}` });
+  const request = { sessionId: 'original', direction: 'download', localPath: '/original/file', remotePath: '/file', overwrite: false };
+  await useTransferStore.getState().download(request, 'one', 'first-batch');
+  await useTransferStore.getState().download(request, 'other', 'other-batch');
+  await useTransferStore.getState().resolveDownload('one', { action: 'resume', applyAll: true });
+  assert.equal(calls.at(-1).resume, true);
+  assert.equal(calls.at(-1).sessionId, 'original');
+  assert.equal(calls.at(-1).localPath, '/original/file');
+  assert.equal(useTransferStore.getState().downloads[0].id, 'other');
+  await useTransferStore.getState().download(request, 'late', 'first-batch');
+  assert.equal(calls.at(-1).resume, true);
+  assert.deepEqual(useTransferStore.getState().downloads.map((item) => item.id), ['other']);
+  await useTransferStore.getState().resolveDownload('other', { action: 'rename', applyAll: false, newName: 'custom.renamed' });
+  assert.equal(calls.at(-1).localPath, '/original/custom.renamed');
+  await useTransferStore.getState().download(request, 'skip', 'skip-batch');
+  const before = calls.length;
+  await useTransferStore.getState().resolveDownload('skip', { action: 'skip', applyAll: true });
+  await useTransferStore.getState().download(request, 'late-skip', 'skip-batch');
+  assert.equal(calls.length, before + 1);
+  assert.equal(useTransferStore.getState().downloads.length, 0);
+});
+
+test('cancelling a download batch stops active and late-started transfers without affecting other batches', async () => {
+  const { sftp, useTransferStore } = await store('src/presentation/stores/transfer-store.ts');
+  const cancelled = [];
+  sftp.cancel = async (id) => cancelled.push(id);
+  sftp.start = async (request) => ({ transferId: request.remotePath, status: 'running', transferredBytes: 0 });
+  const request = { sessionId: 'original', direction: 'download', localPath: '/local/file', remotePath: '/active', overwrite: false };
+  await useTransferStore.getState().download(request, 'active', 'cancel-batch');
+  await useTransferStore.getState().download({ ...request, remotePath: '/other' }, 'other', 'keep-batch');
+  let finish;
+  sftp.start = () => new Promise((resolve) => { finish = () => resolve({ transferId: '/late', status: 'queued', transferredBytes: 0 }); });
+  const late = useTransferStore.getState().download(request, 'late', 'cancel-batch');
+  await useTransferStore.getState().cancelDownloads('cancel-batch');
+  finish(); await late;
+  assert.deepEqual(cancelled, ['/active', '/late']);
+  assert.equal(useTransferStore.getState().downloads.length, 0);
+});

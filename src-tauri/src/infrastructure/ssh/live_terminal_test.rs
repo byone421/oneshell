@@ -71,8 +71,9 @@ async fn saved_linux_terminal_acceptance() {
     let app = SshApplication::new(
         db.clone(),
         Arc::new(OsCredentialStore),
-        db,
+        db.clone(),
         sessions.clone(),
+        db,
     );
     let terminals = TerminalManager::new(sessions.clone());
     let session = uuid::Uuid::new_v4().to_string();

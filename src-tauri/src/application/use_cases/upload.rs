@@ -21,6 +21,7 @@ struct Entry {
     info: UploadItem,
     local: String,
     overwrite: bool,
+    resume: bool,
     abort: Arc<AtomicBool>,
 }
 struct Root {
@@ -35,6 +36,8 @@ struct Batch {
     roots: Vec<Root>,
     wake: Arc<Notify>,
     overwrite: bool,
+    policy: Option<ConflictAction>,
+    resolution_lock: Arc<tokio::sync::Mutex<()>>,
 }
 pub struct UploadApplication {
     files: Arc<dyn SftpFiles>,
@@ -142,6 +145,7 @@ fn mark_conflicts(entries: &mut [Entry], listings: &HashMap<String, DirectoryLis
             .get(parent)
             .and_then(|l| l.files.iter().find(|f| f.path == entry.info.remote_path))
         {
+            entry.info.target = Some(existing.clone());
             if existing.file_type == FileType::File {
                 if !entry.overwrite {
                     entry.info.status = "awaitingConfirmation".into();
@@ -289,6 +293,8 @@ impl UploadApplication {
                 roots,
                 wake: Arc::new(Notify::new()),
                 overwrite: request.overwrite,
+                policy: None,
+                resolution_lock: Arc::default(),
             },
         );
         for index in 0..count {
@@ -365,6 +371,137 @@ impl UploadApplication {
         });
         Ok(())
     }
+    pub async fn resolve(&self, id: &str, resolution: UploadResolution) -> Result<()> {
+        let resolution_lock = lock(&self.batches)
+            .get(id)
+            .ok_or(SshError::SessionClosed)?
+            .resolution_lock
+            .clone();
+        let _resolution = resolution_lock.lock().await;
+        if resolution.action == ConflictAction::Rename {
+            if let Some(name) = &resolution.new_name {
+                file_name(name)?;
+            }
+        }
+        let (session, selected) = {
+            let mut batches = lock(&self.batches);
+            let batch = batches.get_mut(id).ok_or(SshError::SessionClosed)?;
+            if resolution.apply_all {
+                batch.policy = Some(resolution.action);
+            }
+            let resolution = &resolution;
+            let selected = batch
+                .roots
+                .iter()
+                .enumerate()
+                .flat_map(|(r, root)| {
+                    root.entries
+                        .iter()
+                        .enumerate()
+                        .filter_map(move |(i, entry)| {
+                            (entry.info.status == "awaitingConfirmation"
+                                && (resolution.apply_all
+                                    || (root.info.id == resolution.root_id
+                                        && entry.info.id == resolution.item_id)))
+                                .then(|| (r, i, entry.info.remote_path.clone()))
+                        })
+                })
+                .collect::<Vec<_>>();
+            (batch.info.session_id.clone(), selected)
+        };
+        let browser = uuid::Uuid::new_v4().to_string();
+        let mut renamed = HashMap::new();
+        if resolution.action == ConflictAction::Rename {
+            self.files.open(&session, &browser).await?;
+            let result = async {
+                let mut listings = HashMap::new();
+                for (r, i, path) in &selected {
+                    let parent = path
+                        .rsplit_once('/')
+                        .map(|p| if p.0.is_empty() { "/" } else { p.0 })
+                        .unwrap_or("/");
+                    if !listings.contains_key(parent) {
+                        listings
+                            .insert(parent.to_string(), self.files.list(&browser, parent).await?);
+                    }
+                    let listing = &listings[parent];
+                    let base = path.rsplit('/').next().unwrap_or("");
+                    let (stem, extension) = base
+                        .rsplit_once('.')
+                        .filter(|(stem, _)| !stem.is_empty())
+                        .map(|(stem, ext)| (stem, format!(".{ext}")))
+                        .unwrap_or((base, String::new()));
+                    let mut target = None;
+                    for n in 1..=10000 {
+                        let name = if resolution.apply_all {
+                            format!("{stem} ({n}){extension}")
+                        } else {
+                            resolution
+                                .new_name
+                                .clone()
+                                .unwrap_or_else(|| format!("{stem} ({n}){extension}"))
+                        };
+                        let candidate = child_path(parent, &name)?;
+                        let reserved = {
+                            let batches = lock(&self.batches);
+                            let batch = &batches[id];
+                            batch.roots.iter().any(|root| {
+                                child_path(&batch.info.remote_directory, &root.info.name)
+                                    .is_ok_and(|path| path == candidate)
+                                    || root
+                                        .entries
+                                        .iter()
+                                        .any(|entry| entry.info.remote_path == candidate)
+                            })
+                        };
+                        if !reserved
+                            && !listing.files.iter().any(|f| f.path == candidate)
+                            && !renamed.values().any(|value| value == &candidate)
+                        {
+                            target = Some(candidate);
+                            break;
+                        }
+                        if !resolution.apply_all && resolution.new_name.is_some() {
+                            return Err(SshError::InvalidInput("该名称已存在".into()));
+                        }
+                    }
+                    renamed.insert(
+                        (*r, *i),
+                        target.ok_or(SshError::InvalidInput("无法找到可用文件名".into()))?,
+                    );
+                }
+                Ok(())
+            }
+            .await;
+            let _ = self.files.close(&browser).await;
+            result?;
+        }
+        self.update(id, |batch| {
+            if resolution.apply_all {
+                batch.policy = Some(resolution.action);
+            }
+            for (r, i, _) in &selected {
+                let entry = &mut batch.roots[*r].entries[*i];
+                if entry.info.status != "awaitingConfirmation" || entry.abort.load(Ordering::SeqCst)
+                {
+                    continue;
+                }
+                entry.overwrite = resolution.action == ConflictAction::Overwrite;
+                entry.resume = resolution.action == ConflictAction::Resume;
+                if let Some(path) = renamed.get(&(*r, *i)) {
+                    entry.info.remote_path = path.clone();
+                }
+                entry.info.status = if resolution.action == ConflictAction::Skip {
+                    "skipped"
+                } else {
+                    "pending"
+                }
+                .into();
+            }
+            batch.wake.notify_waiters();
+        });
+        Ok(())
+    }
     async fn prepare(&self, id: &str, index: usize) -> Result<()> {
         let _permit = self
             .preparation
@@ -414,9 +551,20 @@ impl UploadApplication {
                     status: "pending".into(),
                     error: None,
                     transfer_id: None,
+                    source: Some(RemoteFile {
+                        name: file.relative_path.rsplit('/').next().unwrap_or("").into(),
+                        path: file.local_path.clone(),
+                        file_type: FileType::File,
+                        size: Some(file.size),
+                        permissions: None,
+                        is_directory: false,
+                        modified_at: file.modified_at,
+                    }),
+                    target: None,
                 },
                 local: file.local_path,
                 overwrite,
+                resume: false,
                 abort: Arc::new(AtomicBool::new(false)),
             });
         }
@@ -464,6 +612,20 @@ impl UploadApplication {
                 mark_conflicts(&mut b.roots[index].entries, &listings);
                 b.roots[index].phase.clear();
             });
+            let policy = lock(&self.batches)[id].policy;
+            if let Some(action) = policy {
+                self.resolve(
+                    id,
+                    UploadResolution {
+                        root_id: root_id.clone(),
+                        item_id: String::new(),
+                        action,
+                        apply_all: true,
+                        new_name: None,
+                    },
+                )
+                .await?;
+            }
             Ok(())
         }
         .await;
@@ -575,6 +737,7 @@ impl UploadApplication {
                     local_path: e.local.clone(),
                     remote_path: e.info.remote_path.clone(),
                     overwrite: e.overwrite,
+                    resume: e.resume,
                 },
                 e.abort.clone(),
             )
@@ -653,9 +816,12 @@ mod tests {
                 status: status.into(),
                 error: None,
                 transfer_id: None,
+                source: None,
+                target: None,
             },
             local: "unused".into(),
             overwrite: false,
+            resume: false,
             abort: Arc::new(AtomicBool::new(false)),
         }
     }

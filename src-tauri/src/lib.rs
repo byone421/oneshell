@@ -7,6 +7,7 @@ mod models;
 mod state;
 
 pub fn run() {
+    use application::use_cases::monitor::MonitorApplication;
     use application::use_cases::sftp::SftpApplication;
     use application::use_cases::ssh::SshApplication;
     use application::use_cases::terminal::TerminalApplication;
@@ -30,6 +31,9 @@ pub fn run() {
                 infrastructure::database::Database::open(&directory.join("oneshell.db")),
             )?);
             let events = Arc::new(infrastructure::ssh::TauriSshEvents(app.handle().clone()));
+            app.manage(application::use_cases::server_groups::GroupApplication {
+                groups: db.clone(),
+            });
             let sessions = Arc::new(infrastructure::ssh::session_manager::SessionManager::new(
                 db.clone(),
                 events,
@@ -39,6 +43,7 @@ pub fn run() {
                 Arc::new(infrastructure::credential::OsCredentialStore),
                 db.clone(),
                 sessions.clone(),
+                db.clone(),
             );
             let sftp_files = Arc::new(infrastructure::sftp::SftpManager::new(
                 sessions.clone(),
@@ -64,8 +69,11 @@ pub fn run() {
             });
             app.manage(TerminalApplication {
                 terminals: Arc::new(infrastructure::ssh::terminal::TerminalManager::new(
-                    sessions,
+                    sessions.clone(),
                 )),
+            });
+            app.manage(MonitorApplication {
+                monitors: Arc::new(infrastructure::monitor::MonitorManager::new(sessions)),
             });
             if tauri::async_runtime::block_on(application.retry_credential_cleanup(None)).is_err() {
                 tracing::warn!("Pending credential cleanup will be retried on save/delete");
@@ -75,7 +83,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             interfaces::commands::health::app_health,
+            interfaces::commands::server_groups::group_list,
+            interfaces::commands::server_groups::group_create,
+            interfaces::commands::server_groups::group_update,
+            interfaces::commands::server_groups::group_delete,
+            interfaces::commands::monitor::monitor_start,
+            interfaces::commands::monitor::monitor_stop,
             interfaces::commands::ssh::server_list,
+            interfaces::commands::ssh::connection_history_list,
+            interfaces::commands::ssh::connection_history_clear,
             interfaces::commands::ssh::server_save,
             interfaces::commands::ssh::server_delete,
             interfaces::commands::ssh::ssh_connect,
@@ -97,6 +113,7 @@ pub fn run() {
             interfaces::commands::sftp::sftp_rename,
             interfaces::commands::sftp::sftp_pick_file,
             interfaces::commands::sftp::transfer_start,
+            interfaces::commands::sftp::transfer_inspect,
             interfaces::commands::sftp::transfer_cancel,
             interfaces::commands::sftp::transfer_list,
             interfaces::commands::upload::local_list,
@@ -104,6 +121,7 @@ pub fn run() {
             interfaces::commands::upload::upload_list,
             interfaces::commands::upload::upload_items,
             interfaces::commands::upload::upload_decide,
+            interfaces::commands::upload::upload_resolve,
             interfaces::commands::upload::upload_cancel,
         ])
         .build(context)
@@ -121,6 +139,7 @@ pub fn run() {
                 let app = app.clone();
                 let exiting = exiting.clone();
                 tauri::async_runtime::spawn(async move {
+                    app.state::<MonitorApplication>().monitors.shutdown().await;
                     app.state::<Arc<application::use_cases::upload::UploadApplication>>()
                         .shutdown()
                         .await;

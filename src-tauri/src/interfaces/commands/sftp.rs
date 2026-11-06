@@ -67,6 +67,13 @@ pub async fn sftp_pick_file(
     app.pick(direction, &suggested_name).await
 }
 #[tauri::command]
+pub async fn transfer_inspect(
+    app: State<'_, SftpApplication>,
+    request: TransferRequest,
+) -> Result<TransferInspection> {
+    app.inspect_transfer(request).await
+}
+#[tauri::command]
 pub async fn transfer_start(
     app: State<'_, SftpApplication>,
     request: TransferRequest,

@@ -35,6 +35,11 @@ let holdStarts = false;
 const waitingStarts: (() => void)[] = [];
 const listing = (path: string): DirectoryListing => ({ path, files: [file(`${path}/目录 文件`, true), file(`${path}/中文 文件.txt`), file(`${path}/notes.txt`), ...[...createdDirectories].filter((directory) => directory.slice(0, directory.lastIndexOf('/')) === path).map((directory) => file(directory, true))] });
 Object.assign(sftpGateway, {
+  async inspect(request) {
+    const source = file(request.direction === 'download' ? request.remotePath : request.localPath);
+    const target = file(request.direction === 'download' ? request.localPath : request.remotePath);
+    return { source, target: /\(\d+\)|renamed|新名称/u.test(target.name) ? null : { ...target, size: 50, modifiedAt: 1600000000 } };
+  },
   async open(sessionId, browserId) {
     calls.push({ method: 'open', sessionId, browserId }); browsers.set(browserId, sessionId);
     return listing(defaults[sessionId]);
@@ -55,7 +60,7 @@ Object.assign(sftpGateway, {
     calls.push({ method: 'start', request });
     if (holdStarts) await new Promise<void>((resolve) => waitingStarts.push(resolve));
     if (request.remotePath.endsWith('/fail.txt')) throw new Error('fixture: queue rejected');
-    if (request.direction === 'download' && !request.overwrite) throw { code: 'fileExists' };
+    if (request.direction === 'download' && !request.overwrite && !request.resume && !/\(\d+\)|renamed|新名称/u.test(request.localPath)) throw { code: 'fileExists' };
     return { ...transfer, transferId: crypto.randomUUID(), sessionId: request.sessionId, direction: request.direction, fileName: request.remotePath.split('/').at(-1) ?? '', status: 'queued' };
   },
   async cancel(transferId) { calls.push({ method: 'cancel' }); const t = useTransferStore.getState().transfers.find((t) => t.transferId === transferId); if (t) useTransferStore.getState().update({ ...t, status: 'cancelled' }); }
@@ -63,9 +68,24 @@ Object.assign(sftpGateway, {
 
 const batchItems = new Map<string, UploadItem[]>();
 Object.assign(uploadGateway, {
+  async resolve(batchId, resolution) {
+    calls.push({ method: `resolve:${resolution.action}`, path: batchId });
+    const batch = structuredClone(useUploadStore.getState().batches.find((b) => b.id === batchId)!);
+    for (const root of batch.roots) {
+      for (const item of batchItems.get(root.id) ?? []) {
+        if (item.status !== 'awaitingConfirmation' || (!resolution.applyAll && item.id !== resolution.itemId)) continue;
+        item.status = resolution.action === 'skip' ? 'skipped' : 'pending';
+        if (resolution.action === 'rename') item.remotePath += '.renamed';
+      }
+      root.conflicts = (batchItems.get(root.id) ?? []).filter((item) => item.status === 'awaitingConfirmation').length;
+      root.status = root.conflicts ? 'awaitingConfirmation' : 'running';
+    }
+    useUploadStore.getState().update({ ...batch, revision: batch.revision + 1 });
+  },
   async localList(path) {
     const current = path ?? '/local';
     calls.push({ method: 'localList', path: current });
+    if (invalidPaths.has(current)) throw new Error('fixture: invalid local directory');
     return { path: current, parent: current === '/local' ? '/' : '/local', roots: ['/local', '/'], files: [
       { path: `${current}/项目 文件`, name: '项目 文件', kind: 'directory', size: 0 },
       { path: `${current}/空目录`, name: '空目录', kind: 'directory', size: 0 },
@@ -80,6 +100,10 @@ Object.assign(uploadGateway, {
       const rootId = crypto.randomUUID();
       const items: UploadItem[] = Array.from({ length: total }, (_, index) => ({ id: `${rootId}-${index}`, batchId: id, rootId, relativePath: folder ? `${name}/sub/${index}.txt` : name, remotePath: `${request.remoteDirectory}/${name}${folder ? `/sub/${index}.txt` : ''}`, totalBytes: folder ? 100 : 50, transferredBytes: folder ? index < 100 && index !== 0 ? 100 : 0 : 50, speed: 0, status: folder ? index === 0 ? 'awaitingConfirmation' : index < 100 ? 'completed' : 'pending' : 'completed', error: null, transferId: null }));
       if (request.overwrite) for (const item of items) if (item.status === 'awaitingConfirmation') item.status = 'pending';
+      for (const item of items) {
+        item.source = { ...file(`/local/${item.relativePath}`), size: item.totalBytes };
+        item.target = { ...file(item.remotePath), size: 50, modifiedAt: 1600000000 };
+      }
       batchItems.set(rootId, items);
       return { id: rootId, name, isDirectory: folder, status: total > 1 ? request.overwrite ? 'running' : 'awaitingConfirmation' : 'completed', totalBytes: total * (folder ? 100 : 50), transferredBytes: total > 1 ? 9900 : total * 50, progress: total > 1 ? 9900 / 20500 * 100 : 100, speed: 0, totalFiles: total, completedFiles: total > 1 ? 99 : total, failedFiles: 0, skippedFiles: 0, cancelledFiles: 0, conflicts: total > 1 && !request.overwrite ? 1 : 0, error: null };
     });
@@ -102,6 +126,7 @@ Object.assign(uploadGateway, {
     for (const root of batch.roots) {
       if (rootId && root.id !== rootId) continue;
       if (!itemId) root.status = 'cancelled';
+      if (!itemId) root.conflicts = 0;
       for (const item of batchItems.get(root.id) ?? []) if (!itemId || item.id === itemId) item.status = 'cancelled';
     }
     useUploadStore.getState().update({ ...batch, revision: batch.revision + 1 });

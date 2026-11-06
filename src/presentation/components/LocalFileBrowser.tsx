@@ -5,8 +5,8 @@ import { localSelection } from '@/application/use-cases/upload';
 import { useTransferStore } from '@/presentation/stores/transfer-store';
 export const localDragType = 'application/x-oneshell-local-paths';
 
-export function LocalFileBrowser({ canUpload, onUpload }: { canUpload: boolean; onUpload: (paths: string[]) => void }) {
-  const { listing, selected, anchor, loading, error, load, refresh, select } = useLocalStore();
+export function LocalFileBrowser({ serverId, initialPath, canUpload, onUpload }: { serverId: string | null; initialPath?: string; canUpload: boolean; onUpload: (paths: string[]) => void }) {
+  const { listing, selected, anchor, loading, error, open, load, refresh, select } = useLocalStore();
   const [input, setInput] = useState(listing?.path ?? '');
   const completedDownloads = useTransferStore((s) => s.transfers.filter((transfer) => transfer.direction === 'download' && transfer.status === 'completed').map((transfer) => transfer.transferId).sort().join(','));
   const previousCompletion = useRef(completedDownloads);
@@ -15,7 +15,7 @@ export function LocalFileBrowser({ canUpload, onUpload }: { canUpload: boolean; 
     previousCompletion.current = completedDownloads;
     void refresh();
   }, [completedDownloads, loading, refresh]);
-  useEffect(() => { if (!listing && !loading && !error) void load(null); }, [listing, loading, error, load]);
+  useEffect(() => { void open(serverId, initialPath); }, [serverId, initialPath, open]);
   useEffect(() => { if (listing) setInput(listing.path); }, [listing]);
   return <section className="local-browser" aria-label="本地文件">
     <div className="file-pane-heading"><strong>本地</strong><select aria-label="本地位置" value="" onChange={(e) => { if (e.target.value) void load(e.target.value); }}><option value="">位置…</option>{listing?.roots.map((root) => <option key={root} value={root}>{root}</option>)}</select></div>

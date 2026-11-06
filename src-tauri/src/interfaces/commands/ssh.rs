@@ -1,5 +1,17 @@
+use crate::domain::connection_history::ConnectionRecord;
 use crate::{application::use_cases::ssh::*, domain::ssh::*};
 use tauri::State;
+
+#[tauri::command]
+pub async fn connection_history_list(
+    app: State<'_, SshApplication>,
+) -> Result<Vec<ConnectionRecord>> {
+    app.list_connection_history().await
+}
+#[tauri::command]
+pub async fn connection_history_clear(app: State<'_, SshApplication>) -> Result<()> {
+    app.clear_connection_history().await
+}
 
 #[tauri::command]
 pub async fn server_list(app: State<'_, SshApplication>) -> Result<Vec<Server>> {

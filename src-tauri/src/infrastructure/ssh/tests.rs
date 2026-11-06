@@ -11,6 +11,7 @@ use tokio::{
     net::TcpListener,
 };
 
+mod monitor_protocol_tests;
 mod protocol_tests;
 mod terminal_protocol_tests;
 

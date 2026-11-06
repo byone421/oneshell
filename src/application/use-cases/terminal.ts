@@ -33,15 +33,16 @@ export function createTerminalInput(send: (bytes: Uint8Array) => Promise<void>, 
   };
   return {
     push(bytes: Uint8Array) {
-      if (stopped) return;
+      if (stopped) return false;
       if (pending + bytes.length > 262144) {
         onError(new Error('输入队列已满，本次输入未发送。请等待远端处理后再粘贴。'));
-        return;
+        return false;
       }
       const next = new Uint8Array(queue.length + bytes.length);
       next.set(queue); next.set(bytes, queue.length); queue = next;
       pending += bytes.length;
       if (!running && !timer) timer = setTimeout(() => void flush(), 8);
+      return true;
     },
     dispose() { stopped = true; queue = new Uint8Array(); if (timer) clearTimeout(timer); }
   };

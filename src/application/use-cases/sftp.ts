@@ -20,6 +20,22 @@ export function mergeTransfer(current: Transfer[], next: Transfer) {
 }
 export function createSftpUseCases(gateway: SftpGateway) {
   return {
+    inspect: (request: TransferRequest) => gateway.inspect(request),
+    async resolveTarget(request: TransferRequest, newName?: string, reservedPaths: string[] = []) {
+      const target = request.direction === 'download' ? request.localPath : request.remotePath;
+      const base = target.split(/[/\\]/u).at(-1) ?? '';
+      const dot = base.lastIndexOf('.');
+      for (let index = 1; index <= 10000; index++) {
+        const name = newName || (dot > 0 ? `${base.slice(0, dot)} (${index})${base.slice(dot)}` : `${base} (${index})`);
+        childPath('/', name);
+        if (request.direction === 'download' && (/[<>:"|?*]/u.test(name) || /[. ]$/u.test(name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(name))) throw new Error('请输入有效的本地文件名。');
+        const next = { ...request, overwrite: false, resume: false, [request.direction === 'download' ? 'localPath' : 'remotePath']: target.slice(0, target.length - base.length) + name };
+        const path = request.direction === 'download' ? next.localPath : next.remotePath;
+        if (!reservedPaths.includes(path) && !(await gateway.inspect(next)).target) return next;
+        if (newName) throw new Error('该名称已存在，请输入其他名称。');
+      }
+      throw new Error('无法找到可用文件名。');
+    },
     open: (sessionId: string, browserId: string) => gateway.open(sessionId, browserId),
     async restoreDirectory(browserId: string, initial: DirectoryListing, rememberedPath?: string) {
       if (!rememberedPath || rememberedPath === initial.path) return { listing: initial, notice: null };

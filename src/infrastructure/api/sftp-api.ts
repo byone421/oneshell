@@ -5,6 +5,7 @@ import { isDesktop } from './ssh-api';
 
 function desktop() { if (!isDesktop()) throw new Error('SFTP 文件管理需要桌面版和已连接的 SSH 会话。'); }
 export const sftpGateway: SftpGateway = {
+  inspect: (request) => invoke('transfer_inspect', { request }),
   async open(sessionId, browserId) { desktop(); return invoke('sftp_open', { sessionId, browserId }); },
   close: (browserId) => invoke('sftp_close', { browserId }),
   list: (browserId, path) => invoke('sftp_list', { browserId, path }),

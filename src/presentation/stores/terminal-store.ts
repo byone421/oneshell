@@ -5,15 +5,22 @@ interface TerminalState {
   tabs: TerminalTab[];
   activeId: string | null;
   open: (sessionId: string, serverId: string, title: string) => void;
+  focusSession: (sessionId: string, serverId: string, title: string) => void;
   select: (id: string | null) => void;
   remove: (id: string) => void;
   next: () => void;
 }
-export const useTerminalStore = create<TerminalState>((set) => ({
+export const useTerminalStore = create<TerminalState>((set, get) => ({
   tabs: [], activeId: null,
   open: (sessionId, serverId, title) => {
     const tab = { id: crypto.randomUUID(), sessionId, serverId, title };
     set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
+  },
+  focusSession: (sessionId, serverId, title) => {
+    const { tabs, select, open } = get();
+    const tab = tabs.find((tab) => tab.sessionId === sessionId);
+    if (tab) select(tab.id);
+    else open(sessionId, serverId, title);
   },
   select: (activeId) => set({ activeId }),
   remove: (id) => set((s) => {

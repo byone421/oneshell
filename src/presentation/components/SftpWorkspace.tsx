@@ -4,8 +4,8 @@ import type { Server } from '@/domain/entities/server';
 import { SftpPanel } from './SftpPanel';
 
 type Position = 'right' | 'bottom';
-export function SftpWorkspace({ children, open, sessionId, servers, onClose }: {
-  children: ReactNode; open: boolean; sessionId: string | null; servers: Server[]; onClose: () => void;
+export function SftpWorkspace({ children, open, sessionId, serverName, servers, onClose }: {
+  children: ReactNode; open: boolean; sessionId: string | null; serverName?: string; servers: Server[]; onClose: () => void;
 }) {
   const workspace = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(null);
@@ -44,7 +44,7 @@ export function SftpWorkspace({ children, open, sessionId, servers, onClose }: {
           if (position === 'right' && ['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); resize(box.right - (width ?? Math.min(480, box.width * 0.5)) + (e.key === 'ArrowLeft' ? -20 : 20), 0); }
           if (position === 'bottom' && ['ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); resize(0, box.bottom - box.height * height / 100 + (e.key === 'ArrowUp' ? -20 : 20)); }
         }} />
-      <div className="panel-heading"><span>SFTP 文件管理</span><div className="sftp-dock-controls">
+      <div className="panel-heading"><span className="panel-title" title={serverName}><span>文件{serverName ? ` · ${serverName}` : ''}</span></span><div className="sftp-dock-controls">
         <div className="sftp-position" role="group" aria-label="文件面板位置">
           <button aria-pressed={position === 'right'} onClick={() => setPosition('right')}>右侧</button>
           <button aria-pressed={position === 'bottom'} onClick={() => setPosition('bottom')}>下方</button>

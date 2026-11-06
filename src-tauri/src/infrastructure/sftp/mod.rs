@@ -289,6 +289,59 @@ impl SftpManager {
 }
 #[async_trait]
 impl SftpFiles for SftpManager {
+    async fn inspect_transfer(&self, request: &TransferRequest) -> Result<TransferInspection> {
+        let _task = self.tasks.token();
+        let session = self.sessions.entry(&request.session_id).await?;
+        let remote = self
+            .connect(&request.session_id, session.cancel.child_token())
+            .await?;
+        remote
+            .call(async {
+                let remote_file = remote
+                    .exists(&request.remote_path)
+                    .await?
+                    .map(|attrs| remote_file(request.remote_path.clone(), attrs));
+                let local_file = match tokio::fs::symlink_metadata(&request.local_path).await {
+                    Ok(attrs) => Some(RemoteFile {
+                        name: std::path::Path::new(&request.local_path)
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into(),
+                        path: request.local_path.clone(),
+                        file_type: if attrs.file_type().is_symlink() {
+                            FileType::Symlink
+                        } else if attrs.is_file() {
+                            FileType::File
+                        } else if attrs.is_dir() {
+                            FileType::Directory
+                        } else {
+                            FileType::Unknown
+                        },
+                        size: Some(attrs.len()),
+                        permissions: None,
+                        modified_at: attrs
+                            .modified()
+                            .ok()
+                            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|time| time.as_secs()),
+                        is_directory: attrs.is_dir(),
+                    }),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(error) => return Err(transfer::io_error(error)),
+                };
+                let (source, target) = if request.direction == Direction::Upload {
+                    (local_file, remote_file)
+                } else {
+                    (remote_file, local_file)
+                };
+                Ok(TransferInspection {
+                    source: source.ok_or(SshError::TransferError)?,
+                    target,
+                })
+            })
+            .await
+    }
     async fn open(&self, session_id: &str, id: &str) -> Result<DirectoryListing> {
         let _task = self.tasks.token();
         if self.cancel.is_cancelled() {

@@ -49,6 +49,14 @@ impl SftpApplication {
         self.picker.pick(direction, suggested_name).await
     }
     pub async fn transfer(&self, request: TransferRequest) -> Result<Transfer> {
+        Self::validate_transfer(&request)?;
+        self.files.transfer(request).await
+    }
+    pub async fn inspect_transfer(&self, request: TransferRequest) -> Result<TransferInspection> {
+        Self::validate_transfer(&request)?;
+        self.files.inspect_transfer(&request).await
+    }
+    fn validate_transfer(request: &TransferRequest) -> Result<()> {
         remote_path(&request.remote_path)?;
         let path = Path::new(&request.local_path);
         if !path.is_absolute()
@@ -59,6 +67,6 @@ impl SftpApplication {
                 "请选择有效的本地绝对文件路径".into(),
             ));
         }
-        self.files.transfer(request).await
+        Ok(())
     }
 }

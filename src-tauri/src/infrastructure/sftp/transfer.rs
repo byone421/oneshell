@@ -40,7 +40,7 @@ impl SftpManager {
                 return Err(SshError::InvalidInput("只能上传普通文件".into()));
             }
         } else {
-            check_local_target(path, request.overwrite).await?;
+            check_local_target(path, request.overwrite || request.resume).await?;
         }
         // Backpressure keeps bulk selections bounded without dropping files when the queue fills.
         let queue_permit = loop {
@@ -172,6 +172,9 @@ impl SftpManager {
             })?;
         let stop = self.cancel.clone();
         let cancel = task.cancel.clone();
+        if request.resume && self.resume_transfer(&remote, request, task).await? {
+            return Ok(());
+        }
         let id = task.info.lock().await.transfer_id.clone();
         let remote_temp = format!(
             "{}/.oneshell-{id}.part",
@@ -197,7 +200,7 @@ impl SftpManager {
                     return Err(SshError::InvalidInput("只能上传普通文件".into()));
                 }
                 if let Some(existing) = remote.exists(&request.remote_path).await? {
-                    if !request.overwrite {
+                    if !request.overwrite && !request.resume {
                         return Err(SshError::FileExists);
                     }
                     if existing.permissions.unwrap_or(0) & 0o170000 != 0o100000 {
@@ -245,7 +248,7 @@ impl SftpManager {
                         .await
                         .map_err(sftp_error)?;
                     offset += count as u64;
-                    self.progress(task, offset, started, &mut last).await;
+                    self.progress(task, offset, 0, started, &mut last).await;
                 }
                 if offset != attrs.len() {
                     return Err(SshError::TransferError);
@@ -262,7 +265,7 @@ impl SftpManager {
                         "只能下载普通文件；符号链接请先导航至实际目标".into(),
                     ));
                 }
-                check_local_target(local, request.overwrite).await?;
+                check_local_target(local, request.overwrite || request.resume).await?;
                 let handle = remote
                     .client
                     .open(
@@ -294,7 +297,7 @@ impl SftpManager {
                         Ok(data) if !data.data.is_empty() => {
                             target.write_all(&data.data).await.map_err(io_error)?;
                             offset += data.data.len() as u64;
-                            self.progress(task, offset, started, &mut last).await;
+                            self.progress(task, offset, 0, started, &mut last).await;
                         }
                         Err(Error::Status(s)) if s.status_code == StatusCode::Eof => break,
                         Ok(_) => return Err(SshError::TransferError),
@@ -334,10 +337,14 @@ impl SftpManager {
         if result.is_ok() {
             result = if request.direction == Direction::Upload {
                 remote
-                    .commit(&remote_temp, &request.remote_path, request.overwrite)
+                    .commit(
+                        &remote_temp,
+                        &request.remote_path,
+                        request.overwrite || request.resume,
+                    )
                     .await
             } else {
-                commit_local(&local_temp, local, request.overwrite).await
+                commit_local(&local_temp, local, request.overwrite || request.resume).await
             };
         }
         if created && result.is_err() {
@@ -366,6 +373,137 @@ impl SftpManager {
         }
         result
     }
+    async fn resume_transfer(
+        &self,
+        remote: &Remote,
+        request: &TransferRequest,
+        task: &Task,
+    ) -> Result<bool> {
+        let local_path = Path::new(&request.local_path);
+        let local_attrs = match fs::symlink_metadata(local_path).await {
+            Ok(attrs) => attrs,
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && request.direction == Direction::Download =>
+            {
+                return Ok(false)
+            }
+            Err(error) => return Err(io_error(error)),
+        };
+        let remote_attrs = match remote.exists(&request.remote_path).await? {
+            Some(attrs) => attrs,
+            None if request.direction == Direction::Upload => return Ok(false),
+            None => return Err(SshError::TransferError),
+        };
+        if !local_attrs.is_file()
+            || local_attrs.file_type().is_symlink()
+            || remote_attrs.permissions.unwrap_or(0) & 0o170000 != 0o100000
+        {
+            return Err(SshError::InvalidInput("续传源和目标必须是普通文件".into()));
+        }
+        let remote_size = remote_attrs.size.ok_or(SshError::TransferError)?;
+        let (total, prefix) = if request.direction == Direction::Upload {
+            (local_attrs.len(), remote_size)
+        } else {
+            (remote_size, local_attrs.len())
+        };
+        if prefix > total {
+            return Err(SshError::InvalidInput(
+                "目标文件大于源文件，无法续传，请选择覆盖或重命名".into(),
+            ));
+        }
+        let mut local = fs::OpenOptions::new()
+            .read(true)
+            .write(request.direction == Direction::Download)
+            .open(local_path)
+            .await
+            .map_err(io_error)?;
+        let handle = remote
+            .client
+            .open(
+                &request.remote_path,
+                if request.direction == Direction::Upload {
+                    OpenFlags::READ | OpenFlags::WRITE
+                } else {
+                    OpenFlags::READ
+                },
+                FileAttributes::empty(),
+            )
+            .await
+            .map_err(sftp_error)?
+            .handle;
+        let result = async {
+            let stopped = || {
+                if self.cancel.is_cancelled() || task.cancel.is_cancelled() {
+                    Err(SshError::TransferCancelled)
+                } else {
+                    Ok(())
+                }
+            };
+            // Validate every existing byte before appending; mismatches never modify the destination.
+            let mut offset = 0;
+            while offset < prefix {
+                stopped()?;
+                let length = (prefix - offset).min(65536) as usize;
+                let existing = read_prefix(remote, &handle, offset, length).await?;
+                let mut bytes = vec![0; length];
+                local.read_exact(&mut bytes).await.map_err(io_error)?;
+                if existing != bytes {
+                    return Err(SshError::InvalidInput(
+                        "已有文件内容与源文件不一致，续传已停止，原文件保持不变".into(),
+                    ));
+                }
+                offset += length as u64;
+            }
+            let current = remote
+                .client
+                .fstat(&handle)
+                .await
+                .map_err(sftp_error)?
+                .attrs;
+            if current.size != Some(remote_size)
+                || local.metadata().await.map_err(io_error)?.len() != local_attrs.len()
+            {
+                return Err(SshError::InvalidInput(
+                    "校验期间文件发生变化，请重试".into(),
+                ));
+            }
+            self.begin(task, total).await;
+            let started = Instant::now();
+            let mut last = Instant::now();
+            self.progress(task, offset, prefix, started, &mut last)
+                .await;
+            while offset < total {
+                stopped()?;
+                let length = (total - offset).min(65536) as usize;
+                if request.direction == Direction::Upload {
+                    let mut bytes = vec![0; length];
+                    local.read_exact(&mut bytes).await.map_err(io_error)?;
+                    remote
+                        .client
+                        .write(&handle, offset, bytes)
+                        .await
+                        .map_err(sftp_error)?;
+                } else {
+                    let bytes = read_prefix(remote, &handle, offset, length).await?;
+                    local.write_all(&bytes).await.map_err(io_error)?;
+                }
+                offset += length as u64;
+                self.progress(task, offset, prefix, started, &mut last)
+                    .await;
+            }
+            if request.direction == Direction::Download {
+                local.sync_all().await.map_err(io_error)?;
+            }
+            stopped()?;
+            Ok(())
+        }
+        .await;
+        let closed = remote.client.close(handle).await.map_err(sftp_error);
+        result?;
+        closed?;
+        Ok(true)
+    }
     async fn begin(&self, task: &Task, total: u64) {
         let mut info = task.info.lock().await;
         info.total_bytes = total;
@@ -373,7 +511,14 @@ impl SftpManager {
         info.updated_at = now();
         self.events.emit("transfer://progress", &info);
     }
-    async fn progress(&self, task: &Task, bytes: u64, started: Instant, last: &mut Instant) {
+    async fn progress(
+        &self,
+        task: &Task,
+        bytes: u64,
+        existing: u64,
+        started: Instant,
+        last: &mut Instant,
+    ) {
         let mut info = task.info.lock().await;
         info.transferred_bytes = bytes;
         info.progress = if info.total_bytes == 0 {
@@ -381,7 +526,8 @@ impl SftpManager {
         } else {
             (bytes as f64 / info.total_bytes as f64 * 100.0).min(100.0)
         };
-        info.speed = bytes as f64 / started.elapsed().as_secs_f64().max(0.001);
+        info.speed =
+            bytes.saturating_sub(existing) as f64 / started.elapsed().as_secs_f64().max(0.001);
         info.updated_at = now();
         if last.elapsed() >= Duration::from_millis(200) {
             self.events.emit("transfer://progress", &info);
@@ -392,6 +538,26 @@ impl SftpManager {
 pub(super) fn io_error(error: io::Error) -> SshError {
     tracing::warn!(%error, "Local transfer I/O failed");
     SshError::TransferError
+}
+async fn read_prefix(remote: &Remote, handle: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(length);
+    while bytes.len() < length {
+        let data = remote
+            .client
+            .read(
+                handle,
+                offset + bytes.len() as u64,
+                (length - bytes.len()) as u32,
+            )
+            .await
+            .map_err(sftp_error)?
+            .data;
+        if data.is_empty() {
+            return Err(SshError::TransferError);
+        }
+        bytes.extend_from_slice(&data);
+    }
+    Ok(bytes)
 }
 pub(super) async fn check_local_target(path: &Path, overwrite: bool) -> Result<()> {
     match fs::symlink_metadata(path).await {

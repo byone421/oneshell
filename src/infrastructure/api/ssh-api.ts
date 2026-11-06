@@ -37,6 +37,7 @@ export function saveServer(server: Server, values: ServerFormValues) {
 }
 
 const messages: Record<string, string> = {
+  monitorError: '监控采集失败，请检查 Linux 系统接口、命令权限和 SSH 连接', monitorUnsupported: '当前仅支持 Linux 远程服务器监控',
   serverNotFound: '服务器配置不存在', sessionClosed: '会话已关闭',
   connectionTimeout: '连接超时，请检查地址、端口和网络', networkError: '无法连接 SSH 服务器，请检查网络和 SSH 服务',
   authenticationFailed: 'SSH 认证失败，请检查用户名和凭据', invalidPrivateKey: '无法读取或解密私钥，请检查路径、格式和口令',

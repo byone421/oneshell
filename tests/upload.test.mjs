@@ -4,6 +4,21 @@ import { build } from 'esbuild';
 import { resolve } from 'node:path';
 const { outputFiles } = await build({ entryPoints: ['src/application/use-cases/upload.ts'], bundle: true, write: false, format: 'esm', platform: 'node', alias: { '@': resolve('src') } });
 const { mergeBatch, localSelection, createUploadUseCases } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+test('local initial directories fall back to home when invalid, missing, or unreadable', async () => {
+  const calls = [];
+  const useCases = createUploadUseCases({ localList: async (path) => {
+    calls.push(path);
+    if (path && path !== '/中文 目录') throw new Error('invalid directory');
+    return { path: path ?? '/home/default', files: [] };
+  } });
+  assert.equal((await useCases.openLocalDirectory('/中文 目录')).path, '/中文 目录');
+  for (const path of [undefined, '', 'relative', '/missing', '/file.txt', '/denied', '/bad\0']) {
+    assert.equal((await useCases.openLocalDirectory(path)).path, '/home/default');
+  }
+  assert.deepEqual(calls, ['/中文 目录', null, null, 'relative', null, '/missing', null, '/file.txt', null, '/denied', null, '/bad\0', null]);
+  const unavailable = createUploadUseCases({ localList: async () => { throw new Error('home unavailable'); } });
+  await assert.rejects(unavailable.openLocalDirectory('/missing'), /home unavailable/);
+});
 test('local selection mixes folders/files and supports range and additive selection', () => {
   const files = [{ path: '/a', kind: 'directory' }, { path: '/b', kind: 'directory' }, { path: '/c', kind: 'file' }];
   assert.deepEqual(localSelection(files, [], null, '/a', false, false), ['/a']);

@@ -12,6 +12,8 @@ export interface Server {
   privateKeyPath?: string;
   passphraseRef?: string;
   remark?: string;
+  sftpLocalPath?: string;
+  sftpRemotePath?: string;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -20,9 +22,19 @@ export interface Server {
 export interface ServerGroup {
   id: string;
   name: string;
+  color: string;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ServerGroupInput { name: string; color: string }
+
+export interface ServerGroupRepository {
+  list(): Promise<ServerGroup[]>;
+  create(input: ServerGroupInput): Promise<ServerGroup>;
+  update(id: string, input: ServerGroupInput): Promise<ServerGroup>;
+  remove(id: string): Promise<void>;
 }
 
 export type SshConnectionStatus = 'disconnected' | 'connecting' | 'verifyingHost' | 'authenticating' | 'connected' | 'failed';

@@ -12,6 +12,7 @@ export function createServerService(): ServerService {
     name: values.name, host: values.host, port: values.port, username: values.username,
     authType: values.authType, privateKeyPath: values.privateKeyPath,
     groupId: values.groupId, remark: values.remark,
+    sftpLocalPath: values.sftpLocalPath, sftpRemotePath: values.sftpRemotePath,
     id,
     sortOrder: 0,
     createdAt: now(),

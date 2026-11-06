@@ -70,6 +70,24 @@ pub struct TransferRequest {
     pub local_path: String,
     pub remote_path: String,
     pub overwrite: bool,
+    #[serde(default)]
+    pub resume: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferInspection {
+    pub source: RemoteFile,
+    pub target: Option<RemoteFile>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum ConflictAction {
+    Overwrite,
+    Skip,
+    Resume,
+    Rename,
 }
 
 // Remote paths always use POSIX semantics, including on Windows clients.
@@ -120,6 +138,7 @@ pub trait LocalFilePicker: Send + Sync {
 }
 #[async_trait]
 pub trait SftpFiles: Send + Sync {
+    async fn inspect_transfer(&self, request: &TransferRequest) -> Result<TransferInspection>;
     async fn open(&self, session: &str, browser: &str) -> Result<DirectoryListing>;
     async fn close(&self, browser: &str) -> Result<()>;
     async fn list(&self, browser: &str, path: &str) -> Result<DirectoryListing>;

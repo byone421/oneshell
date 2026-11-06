@@ -93,6 +93,8 @@ fn server() -> Server {
         pending_credential_deletions: Vec::new(),
         group_id: None,
         remark: None,
+        sftp_local_path: None,
+        sftp_remote_path: None,
         sort_order: 0,
         created_at: "test".into(),
         updated_at: "test".into(),
@@ -106,6 +108,28 @@ fn save(server: Server, password: Option<&str>) -> SaveServer {
         delete_password: false,
         delete_passphrase: false,
     }
+}
+
+#[tokio::test]
+async fn sftp_directory_settings_round_trip_and_old_configs_keep_defaults() {
+    let mut legacy = serde_json::to_value(server()).unwrap();
+    legacy.as_object_mut().unwrap().remove("sftpLocalPath");
+    legacy.as_object_mut().unwrap().remove("sftpRemotePath");
+    let mut config: Server = serde_json::from_value(legacy).unwrap();
+    assert!(config.sftp_local_path.is_none());
+    assert!(config.sftp_remote_path.is_none());
+    config.sftp_local_path = Some("/local/中文 目录".into());
+    config.sftp_remote_path = Some("/srv/中文 目录".into());
+    let (app, _, _) = setup().await;
+    let saved = app.save_server(save(config, None)).await.unwrap();
+    let restored = app.servers.get(&saved.id).await.unwrap();
+    assert_eq!(restored.sftp_local_path, saved.sftp_local_path);
+    assert_eq!(restored.sftp_remote_path, saved.sftp_remote_path);
+    // Directory validation happens when opening SFTP, so unavailable paths can be saved.
+    let mut config = restored;
+    config.sftp_local_path = Some("relative/missing".into());
+    config.sftp_remote_path = Some("/missing".into());
+    app.save_server(save(config, None)).await.unwrap();
 }
 async fn setup() -> (SshApplication, Arc<FailingRepository>, Arc<Credentials>) {
     // Each SQLite memory database is isolated; use a single connection (see Database::open).
@@ -121,7 +145,13 @@ async fn setup() -> (SshApplication, Arc<FailingRepository>, Arc<Credentials>) {
     let credentials = Arc::new(Credentials::default());
     let sessions = Arc::new(SessionManager::new(db.clone(), Arc::new(Events)));
     (
-        SshApplication::new(repository.clone(), credentials.clone(), db, sessions),
+        SshApplication::new(
+            repository.clone(),
+            credentials.clone(),
+            db.clone(),
+            sessions,
+            db,
+        ),
         repository,
         credentials,
     )
@@ -229,6 +259,7 @@ async fn missing_credentials_fail_before_network_connection() {
         app.sessions.get(&id).await.unwrap().status,
         SshConnectionStatus::Failed
     );
+    assert!(app.list_connection_history().await.unwrap().is_empty());
     app.sessions.shutdown().await;
 }
 

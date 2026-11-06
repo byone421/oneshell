@@ -35,10 +35,11 @@ test('terminal input rejects overflow explicitly and disposal stops queued input
   const errors = [];
   const packets = [];
   const input = createTerminalInput(async (bytes) => { packets.push(bytes); }, (e) => errors.push(e));
-  input.push(new Uint8Array(262145));
+  assert.equal(input.push(new Uint8Array(262145)), false);
   assert.match(errors[0].message, /队列已满/);
-  input.push(Uint8Array.of(65));
+  assert.equal(input.push(Uint8Array.of(65)), true);
   input.dispose();
+  assert.equal(input.push(Uint8Array.of(66)), false);
   await delay(25);
   assert.equal(packets.length, 0);
 });
@@ -73,6 +74,27 @@ test('tabs on shared and different sessions retain independent identities', () =
   assert.equal(useTerminalStore.getState().activeId, c.id);
   store.remove(c.id);
   assert.equal(useTerminalStore.getState().activeId, null);
+});
+
+test('returning to a session selects its existing terminal and only recreates a closed tab', () => {
+  useTerminalStore.setState({ tabs: [], activeId: null });
+  const store = useTerminalStore.getState();
+  store.open('session-a', 'server-a', 'A');
+  store.open('session-b', 'server-a', 'A');
+  const [a, b] = useTerminalStore.getState().tabs;
+  store.select(null);
+  store.focusSession('session-b', 'server-a', 'A');
+  assert.equal(useTerminalStore.getState().activeId, b.id);
+  store.focusSession('session-a', 'server-a', 'A');
+  store.focusSession('session-a', 'server-a', 'A');
+  assert.equal(useTerminalStore.getState().activeId, a.id);
+  assert.equal(useTerminalStore.getState().tabs.length, 2);
+  store.remove(a.id);
+  store.focusSession('session-a', 'server-a', 'A');
+  const recreated = useTerminalStore.getState().tabs.find((tab) => tab.sessionId === 'session-a');
+  assert.notEqual(recreated.id, a.id);
+  assert.equal(useTerminalStore.getState().activeId, recreated.id);
+  assert.equal(useTerminalStore.getState().tabs.length, 2);
 });
 
 test('shortcuts support Ctrl/Command and preserve Ctrl+C, editing and composition', () => {

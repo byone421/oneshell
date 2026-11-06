@@ -20,13 +20,27 @@ export const useUploadStore = create<UploadState>((set, get) => ({
 }));
 let listingVersion = 0;
 interface LocalState {
+  context: string | null;
   listing: LocalListing | null; selected: string[]; anchor: string | null; loading: boolean; error: string | null;
+  open: (serverId: string | null, initialPath?: string) => Promise<void>;
   select: (selected: string[], anchor: string | null) => void;
   load: (path: string | null) => Promise<void>;
   refresh: () => Promise<void>;
 }
 export const useLocalStore = create<LocalState>((set, get) => ({
+  context: null,
   listing: null, selected: [], anchor: null, loading: false, error: null,
+  async open(serverId, initialPath) {
+    const context = JSON.stringify([serverId, initialPath ?? '']);
+    if (context === get().context) return;
+    const version = ++listingVersion;
+    set({ context, listing: null, selected: [], anchor: null, loading: true, error: null });
+    try {
+      const listing = await uploads.openLocalDirectory(initialPath);
+      if (version === listingVersion) set({ listing });
+    } catch (error) { if (version === listingVersion) set({ error: errorMessage(error) }); }
+    finally { if (version === listingVersion) set({ loading: false }); }
+  },
   select: (selected, anchor) => set({ selected, anchor }),
   async load(path) {
     const version = ++listingVersion; set({ loading: true, error: null });

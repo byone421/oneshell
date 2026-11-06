@@ -10,10 +10,13 @@ export interface UploadBatch { id: string; revision: number; changedRootId?: str
 export interface UploadItem {
   id: string; batchId: string; rootId: string; relativePath: string; remotePath: string; totalBytes: number;
   transferredBytes: number; speed: number; status: UploadStatus; error: string | null; transferId: string | null;
+  source?: import('./sftp').RemoteFile | null; target?: import('./sftp').RemoteFile | null;
 }
+export type UploadResolution = import('./sftp').ConflictResolution & { rootId: string; itemId: string };
 export interface UploadPage { revision: number; total: number; items: UploadItem[] }
 export interface UploadRequest { sessionId: string; remoteDirectory: string; localPaths: string[]; overwrite?: boolean }
 export interface UploadGateway {
+  resolve(batchId: string, resolution: UploadResolution): Promise<void>;
   localList(path: string | null): Promise<LocalListing>;
   create(request: UploadRequest): Promise<UploadBatch>;
   list(): Promise<UploadBatch[]>;

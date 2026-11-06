@@ -54,7 +54,7 @@ test('directory restoration uses the session path and safely falls back to the d
   const calls = [];
   const useCases = createSftpUseCases({ list: async (browser, path) => {
     calls.push([browser, path]);
-    if (path === '/removed') throw new Error('No such directory');
+    if (['/removed', 'relative', '/file.txt', '/denied', '/bad\0'].includes(path)) throw new Error('Invalid directory');
     return { path, files: [{ name: 'restored' }] };
   } });
   assert.deepEqual(await useCases.restoreDirectory('b', initial), { listing: initial, notice: null });
@@ -64,6 +64,23 @@ test('directory restoration uses the session path and safely falls back to the d
   assert.deepEqual(fallback.listing, initial);
   assert.match(fallback.notice, /无法恢复目录/);
   assert.deepEqual(calls, [['b', '/中文 目录'], ['b', '/removed']]);
+  for (const path of ['relative', '/file.txt', '/denied', '/bad\0']) {
+    assert.deepEqual((await useCases.restoreDirectory('b', initial, path)).listing, initial);
+  }
+});
+
+test('renamed transfer targets keep their parent, avoid collisions and validate local names', async () => {
+  const cases = createSftpUseCases({ inspect: async (request) => ({ target: request.localPath.endsWith('(1).txt') || request.localPath.endsWith('used.txt') ? {} : null }) });
+  const request = { sessionId: 'original', direction: 'download', localPath: 'C:\\original\\file.txt', remotePath: '/source/file.txt', overwrite: false };
+  assert.equal((await cases.resolveTarget(request)).localPath, 'C:\\original\\file (2).txt');
+  assert.equal((await cases.resolveTarget(request, undefined, ['C:\\original\\file (2).txt'])).localPath, 'C:\\original\\file (3).txt');
+  await assert.rejects(cases.resolveTarget(request, '../escape'));
+  await assert.rejects(cases.resolveTarget(request, 'NUL.txt'));
+  await assert.rejects(cases.resolveTarget(request, 'used.txt'), /已存在/);
+  const result = await cases.resolveTarget(request, '新名称.txt');
+  assert.equal(result.localPath, 'C:\\original\\新名称.txt');
+  assert.equal(result.remotePath, request.remotePath);
+  assert.equal(result.sessionId, 'original');
 });
 
 

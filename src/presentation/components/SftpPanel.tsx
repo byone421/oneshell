@@ -11,19 +11,21 @@ import { sftp, useTransferStore } from '@/presentation/stores/transfer-store';
 import { uploads, useLocalStore, useUploadStore } from '@/presentation/stores/upload-store';
 import { LocalFileBrowser, localDragType } from './LocalFileBrowser';
 import { UploadQueue } from './UploadQueue';
+import { TransferConflicts } from './TransferConflicts';
 import { formatBytes, formatPermissions } from './sftp-format';
 
 type Dialog = { kind: 'mkdir' | 'rename' | 'delete'; files: RemoteFile[] } | { kind: 'upload'; localPaths: string[]; target: string } | { kind: 'download'; requests: TransferRequest[] };
 const statusText = { queued: '排队中', running: '传输中', completed: '已完成', failed: '失败', cancelled: '已取消' };
 const modified = (time: number | null) => time === null ? '—' : new Date(time * 1000).toLocaleString();
 // Only the path is remembered; inactive browsers never keep a remote channel alive.
-const sessionPaths = new Map<string, string>();
+const sessionPaths = new Map<string, { path: string; initialPath?: string }>();
 
 export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight }: { sessionId: string | null; servers: Server[]; queueHeight: number; onQueueHeight: (height: number) => void }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const sessions = useSshStore((s) => s.sessions);
   const session = sessionId ? sessions[sessionId] : undefined;
   const server = servers.find((server) => server.id === session?.serverId);
+  const initialRemotePath = server?.sftpRemotePath;
   const [browserId, setBrowserId] = useState<string | null>(null);
   const [path, setPath] = useState('');
   const [pathInput, setPathInput] = useState('');
@@ -67,14 +69,16 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight }: { 
     setLoading(true); setError(null);
     void sftp.open(sessionId, id).then(async (initial) => {
       if (disposed) { void sftp.close(id).catch(() => undefined); return; }
-      const { listing, notice } = await sftp.restoreDirectory(id, initial, sessionPaths.get(sessionId));
+      const remembered = sessionPaths.get(sessionId);
+      const target = remembered?.initialPath === initialRemotePath ? remembered?.path ?? initialRemotePath : initialRemotePath;
+      const { listing, notice } = await sftp.restoreDirectory(id, initial, target);
       if (disposed) { void sftp.close(id).catch(() => undefined); return; }
-      sessionPaths.set(sessionId, listing.path); setError(notice);
+      sessionPaths.set(sessionId, { path: listing.path, initialPath: initialRemotePath }); setError(notice);
       context.current = id; setBrowserId(id); setPath(listing.path); setPathInput(listing.path); setFiles(listing.files);
     }).catch((e: unknown) => { if (!disposed) setError(errorMessage(e)); })
       .finally(() => { if (!disposed) setLoading(false); });
     return () => { disposed = true; context.current = null; requestVersion.current++; void sftp.close(id).catch(() => undefined); };
-  }, [sessionId, isConnected, retry]);
+  }, [sessionId, isConnected, retry, initialRemotePath]);
   const navigate = useCallback(async (target: string) => {
     if (!browserId) return;
     const version = ++requestVersion.current;
@@ -82,11 +86,11 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight }: { 
     try {
       const listing = await sftp.list(browserId, target);
       if (version !== requestVersion.current || !alive.current) return;
-      if (sessionId) sessionPaths.set(sessionId, listing.path);
+      if (sessionId) sessionPaths.set(sessionId, { path: listing.path, initialPath: initialRemotePath });
       setFiles(listing.files); setPath(listing.path); setPathInput(listing.path); setSelected([]);
     } catch (e) { if (version === requestVersion.current && alive.current) setError(errorMessage(e)); }
     finally { if (version === requestVersion.current && alive.current) setLoading(false); }
-  }, [browserId, sessionId]);
+  }, [browserId, sessionId, initialRemotePath]);
   // Refresh completed uploads, including transfers which finished while the drawer was closed.
   const completion = transfers.filter((t) => t.sessionId === sessionId && t.direction === 'upload' && t.status === 'completed').map((t) => t.transferId).sort().join(',') + batches.filter((b) => b.sessionId === sessionId).flatMap((b) => b.roots.map((r) => `${r.id}:${r.completedFiles}:${r.status === 'completed'}`)).join(',');
   const previousCompletion = useRef(completion);
@@ -121,17 +125,18 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight }: { 
   const action = (kind: 'mkdir' | 'rename' | 'delete', items = chosen) => {
     setMenu(null); setName(kind === 'rename' ? items[0]?.name ?? '' : ''); setDialog({ kind, files: items });
   };
-  const submit = async (overwrite = true) => {
+  const submit = async () => {
     if (!dialog || !browserId) return;
     setBusy(true); setError(null);
     try {
       if (dialog.kind === 'mkdir') await sftp.mkdir(browserId, path, name);
       else if (dialog.kind === 'rename') await sftp.rename(browserId, dialog.files[0].path, name);
       else if (dialog.kind === 'delete') await sftp.remove(browserId, dialog.files.map((f) => f.path));
-      else if (dialog.kind === 'upload' && sessionId) useUploadStore.getState().update(await uploads.create({ sessionId, remoteDirectory: dialog.target, localPaths: dialog.localPaths, overwrite }));
+      else if (dialog.kind === 'upload' && sessionId) useUploadStore.getState().update(await uploads.create({ sessionId, remoteDirectory: dialog.target, localPaths: dialog.localPaths, overwrite: false }));
       else if (dialog.kind === 'download') {
         setDialog(null);
-        for (const request of dialog.requests) await useTransferStore.getState().download({ ...request, overwrite });
+        const batchId = crypto.randomUUID();
+        await Promise.all(dialog.requests.map((request) => useTransferStore.getState().download(request, undefined, batchId)));
       }
       if (context.current !== browserId || !alive.current) return;
       setDialog(null);
@@ -152,7 +157,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight }: { 
   };
   return <div ref={panelRef} className="sftp-panel" onClick={() => menu && setMenu(null)}>
     <div className="sftp-browsers">
-    <LocalFileBrowser canUpload={Boolean(browserId && isConnected && !busy && !loading)} onUpload={(paths) => void upload(paths)} />
+    <LocalFileBrowser serverId={server?.id ?? null} initialPath={server?.sftpLocalPath} canUpload={Boolean(browserId && isConnected && !busy && !loading)} onUpload={(paths) => void upload(paths)} />
     <div className={`sftp-browser ${dropTarget === path ? 'upload-drop-target' : ''}`} aria-label="远程文件"
       onDragOver={(event) => { if (event.dataTransfer.types.includes(localDragType) && browserId && !busy) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropTarget(path); } }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) setDropTarget(null); }}
@@ -204,7 +209,6 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight }: { 
       {downloads.map((item) => <div className="sftp-transfer" key={item.id}>
         <div className="sftp-transfer-title"><Download size={13} /><span title={item.request.localPath}>{item.request.remotePath.split('/').at(-1)}</span><small>{item.status === 'awaitingConfirmation' ? '待确认覆盖' : item.status === 'starting' ? '提交中' : '失败'}</small></div>
         <div className="sftp-transfer-detail"><span>{item.request.localPath}</span><span title={item.request.sessionId}>{sessions[item.request.sessionId] ? servers.find((server) => server.id === sessions[item.request.sessionId].serverId)?.name ?? 'SSH' : 'SSH'} · {item.request.sessionId.slice(0, 8)}</span></div>
-        {item.status === 'awaitingConfirmation' && <div className="upload-conflicts"><button onClick={() => void useTransferStore.getState().download({ ...item.request, overwrite: true }, item.id)}>确认覆盖</button><button onClick={() => useTransferStore.getState().skipDownload(item.id)}>跳过</button></div>}
         {item.error && <p className="sftp-error">{item.error}</p>}
         {item.status === 'failed' && <button className="secondary-button" onClick={() => useTransferStore.getState().skipDownload(item.id)}>移除</button>}
       </div>)}
@@ -230,10 +234,11 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight }: { 
         if ((e.shiftKey && document.activeElement === controls[0]) || (!e.shiftKey && document.activeElement === controls.at(-1))) { e.preventDefault(); next?.focus(); }
       }
     }}>
-      <h2 id="sftp-dialog-title">{{ mkdir: '新建目录', rename: '重命名', delete: '确认删除', upload: '上传覆盖设置', download: '下载覆盖设置' }[dialog.kind]}</h2>
-      {dialog.kind === 'mkdir' || dialog.kind === 'rename' ? <label>名称<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label> : dialog.kind === 'delete' ? <><p>将删除 {dialog.files.length} 项，操作无法撤销。目录仅在为空时删除，符号链接仅删除链接本身。</p><ul>{dialog.files.map((f) => <li key={f.path}>{f.path}</li>)}</ul></> : <><p>如果存在同名文件，是否覆盖？选择“是”授权本次传输覆盖同名普通文件；选择“否”后，遇到同名文件在传输队列中逐项确认。</p>{dialog.kind === 'upload' ? <p>上传 {dialog.localPaths.length} 项到：{dialog.target}</p> : dialog.kind === 'download' && <><p>下载到本地侧目录：</p><ul>{dialog.requests.map((request) => <li key={request.localPath}>{request.localPath}</li>)}</ul></>}</>}
+      <h2 id="sftp-dialog-title">{{ mkdir: '新建目录', rename: '重命名', delete: '确认删除', upload: '确认上传', download: '确认下载' }[dialog.kind]}</h2>
+      {dialog.kind === 'mkdir' || dialog.kind === 'rename' ? <label>名称<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label> : dialog.kind === 'delete' ? <><p>将删除 {dialog.files.length} 项，操作无法撤销。目录仅在为空时删除，符号链接仅删除链接本身。</p><ul>{dialog.files.map((f) => <li key={f.path}>{f.path}</li>)}</ul></> : <><p>同名文件会在传输时显示源文件和目标文件信息，供你选择处理方式。</p>{dialog.kind === 'upload' ? <><p>上传 {dialog.localPaths.length} 项到：{dialog.target}</p><ul>{dialog.localPaths.map((path) => <li key={path}>{path}</li>)}</ul></> : dialog.kind === 'download' && <><p>下载到本地侧目录：</p><ul>{dialog.requests.map((request) => <li key={request.localPath}>{request.localPath}</li>)}</ul></>}</>}
       {error && <p className="sftp-error" role="alert">{error}</p>}
-      <div className="dialog-footer"><span className="dialog-spacer" /><button type="button" className="secondary-button" disabled={busy} onClick={() => setDialog(null)}>取消</button>{(dialog.kind === 'upload' || dialog.kind === 'download') && <button type="button" className="secondary-button" disabled={busy} onClick={() => void submit(false)}>否</button>}<button className="primary-button" disabled={busy}>{busy ? '处理中…' : dialog.kind === 'delete' ? '删除' : dialog.kind === 'upload' || dialog.kind === 'download' ? '是' : '确定'}</button></div>
+      <div className="dialog-footer"><span className="dialog-spacer" /><button type="button" className="secondary-button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button className="primary-button" disabled={busy}>{busy ? '处理中…' : dialog.kind === 'delete' ? '删除' : dialog.kind === 'upload' ? '开始上传' : dialog.kind === 'download' ? '开始下载' : '确定'}</button></div>
     </form></div>, document.querySelector('.app-shell') ?? document.body)}
+    {!dialog && <TransferConflicts />}
   </div>;
 }

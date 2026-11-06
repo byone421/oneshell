@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import type { ServerFormValues } from '@/application/dto/server-form';
 import { errorMessage, isDesktop } from '@/infrastructure/api/ssh-api';
+import { useServerStore } from '@/presentation/stores/server-store';
+import { GroupEditor } from './GroupEditor';
 
 export function ServerDialog({ initial, editing, onClose, onSave, onDelete }: {
   initial: ServerFormValues; editing: boolean; onClose: () => void;
@@ -10,8 +12,12 @@ export function ServerDialog({ initial, editing, onClose, onSave, onDelete }: {
   const [values, setValues] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const { groups, addGroup } = useServerStore();
+  const selectedGroup = groups.find((group) => group.id === values.groupId);
   const set = <K extends keyof ServerFormValues>(key: K, value: ServerFormValues[K]) => setValues((current) => ({ ...current, [key]: value }));
   const submit = async () => {
+    if (saving || creatingGroup) return;
     setSaving(true); setError(null);
     try { await onSave(values); } catch (e) { setError(errorMessage(e)); } finally { setSaving(false); }
   };
@@ -22,7 +28,7 @@ export function ServerDialog({ initial, editing, onClose, onSave, onDelete }: {
       <label>主机地址<input value={values.host} onChange={(e) => set('host', e.target.value)} placeholder="server.example.com" required /></label>
       <label>SSH 端口<input type="number" min="1" max="65535" value={values.port} onChange={(e) => set('port', Number(e.target.value))} required /></label>
       <label>用户名<input value={values.username} onChange={(e) => set('username', e.target.value)} required /></label>
-      <label>分组<select value={values.groupId ?? ''} onChange={(e) => set('groupId', e.target.value || null)}><option value="">未分组</option><option value="production">生产环境</option><option value="personal">个人设备</option></select></label>
+      <div className="group-field"><label htmlFor="server-group">分组</label><div className="group-select-control"><span className="group-color-dot" style={{ backgroundColor: selectedGroup?.color ?? '#9ca3af' }} aria-hidden="true" /><select id="server-group" value={values.groupId ?? ''} disabled={saving || creatingGroup} onChange={(e) => set('groupId', e.target.value || null)}><option value="">未分组</option>{groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}</select><button type="button" className="secondary-button" title="新建分组" aria-label="新建分组" disabled={saving || creatingGroup} onClick={() => setCreatingGroup(true)}><Plus size={13} />新建</button></div></div>
       <label>认证方式<select value={values.authType} onChange={(e) => set('authType', e.target.value as ServerFormValues['authType'])}><option value="password">密码</option><option value="privateKey">SSH 私钥</option></select></label>
       {values.authType === 'password' ? <>
         <label>密码<input type="password" autoComplete="new-password" disabled={!isDesktop() || values.deletePassword} value={values.password ?? ''} onChange={(e) => set('password', e.target.value)} placeholder={editing ? '留空保留已保存密码' : '保存至系统凭据库'} /></label>
@@ -33,9 +39,15 @@ export function ServerDialog({ initial, editing, onClose, onSave, onDelete }: {
         <label className="checkbox-field"><input type="checkbox" checked={values.deletePassphrase ?? false} onChange={(e) => set('deletePassphrase', e.target.checked)} />删除已保存的私钥口令</label>
       </>}
     </div>
+    {creatingGroup && <div className="server-group-editor"><GroupEditor onSave={async (input) => { const group = await addGroup(input); set('groupId', group.id); setCreatingGroup(false); }} onCancel={() => setCreatingGroup(false)} /><p className="form-note">新建分组会立即保存，可在设置中管理。</p></div>}
+    <div className="form-grid">
+      <label>SFTP 本地初始目录<input value={values.sftpLocalPath ?? ''} onChange={(e) => set('sftpLocalPath', e.target.value)} placeholder="留空使用本地用户目录" /></label>
+      <label>SFTP 远程初始目录<input value={values.sftpRemotePath ?? ''} onChange={(e) => set('sftpRemotePath', e.target.value)} placeholder="留空使用远程用户目录" /></label>
+    </div>
+    <p className="form-note">初始目录请填写绝对路径；路径无效、不存在或无法读取时，自动打开默认目录。</p>
     <label className="full-field">备注<textarea value={values.remark} onChange={(e) => set('remark', e.target.value)} rows={2} /></label>
     <p className="form-note">{isDesktop() ? '密码和私钥口令仅保存到操作系统凭据库，SQLite 只保存引用。' : '浏览器预览不保存凭据，配置仅在当前页面有效。'}</p>
     {error && <p className="connection-error" role="alert">{error}</p>}
-    <div className="dialog-footer">{onDelete && <button disabled={saving} type="button" className="danger-button" onClick={onDelete}>删除服务器及凭据</button>}<span className="dialog-spacer" /><button disabled={saving} type="button" className="secondary-button" onClick={onClose}>取消</button><button disabled={saving} type="submit" className="primary-button">{saving ? '保存中…' : '保存服务器'}</button></div>
+    <div className="dialog-footer">{onDelete && <button disabled={saving} type="button" className="danger-button" onClick={onDelete}>删除服务器及凭据</button>}<span className="dialog-spacer" /><button disabled={saving} type="button" className="secondary-button" onClick={onClose}>取消</button><button disabled={saving || creatingGroup} type="submit" className="primary-button">{saving ? '保存中…' : '保存服务器'}</button></div>
   </form></div>;
 }
