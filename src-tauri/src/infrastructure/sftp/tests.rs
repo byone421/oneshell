@@ -44,6 +44,7 @@ pub(super) struct FsState {
     no_posix_rename: Arc<AtomicBool>,
     write_offsets: Arc<std::sync::Mutex<Vec<u64>>>,
     permissions: Arc<std::sync::Mutex<HashMap<PathBuf, u32>>>,
+    open_modes: Arc<std::sync::Mutex<Vec<Option<u32>>>>,
 }
 struct FsHandler {
     state: FsState,
@@ -216,8 +217,11 @@ impl russh_sftp::server::Handler for FsHandler {
         id: u32,
         path: String,
         flags: OpenFlags,
-        _: FileAttributes,
+        attrs: FileAttributes,
     ) -> std::result::Result<Handle, StatusCode> {
+        if flags.contains(OpenFlags::CREATE) {
+            self.state.open_modes.lock().unwrap().push(attrs.permissions);
+        }
         let file = std::fs::OpenOptions::new()
             .read(flags.contains(OpenFlags::READ))
             .write(flags.contains(OpenFlags::WRITE))
@@ -412,6 +416,7 @@ impl Fixture {
             no_posix_rename: Arc::default(),
             write_offsets: Arc::default(),
             permissions: Arc::default(),
+            open_modes: Arc::default(),
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -928,6 +933,7 @@ async fn overwrite_authorization_still_allows_new_uploads_without_posix_rename()
         std::fs::read(fixture.state.root.join("new-file")).unwrap(),
         b"new"
     );
+    assert_eq!(*fixture.state.open_modes.lock().unwrap(), vec![Some(0o666)]);
     std::fs::write(&source, b"replacement").unwrap();
     let overwrite = fixture.manager.transfer(request).await.unwrap();
     assert_eq!(

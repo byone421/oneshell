@@ -279,7 +279,7 @@ impl SftpManager {
                     }
                 }
                 let mut attributes = FileAttributes::empty();
-                attributes.permissions = Some(0o600);
+                attributes.permissions = Some(if preserved_permissions.is_some() { 0o600 } else { 0o666 });
                 let handle = remote
                     .client
                     .open(

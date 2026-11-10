@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useServerStore } from '@/presentation/stores/server-store';
 import { useSshStore } from '@/presentation/stores/ssh-store';
 import { useTransferStore } from '@/presentation/stores/transfer-store';
-import { useUploadStore } from '@/presentation/stores/upload-store';
+import { useLocalStore, useUploadStore } from '@/presentation/stores/upload-store';
+import { useRemoteDirectoryStore } from '@/presentation/stores/remote-directory-store';
 import { errorMessage, isDesktop } from '@/infrastructure/api/ssh-api';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { emit } from '@tauri-apps/api/event';
 import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-settings-store';
-import { exchangeSftpWorkspace } from '@/infrastructure/api/window-api';
+import { exchangeSftpWorkspace, windowApi } from '@/infrastructure/api/window-api';
 import { restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import { SftpPanel, type SftpPanelHandle } from './SftpPanel';
 
@@ -17,6 +18,7 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
   const [queueHeight, setQueueHeight] = useState(35);
   const panel = useRef<SftpPanelHandle>(null);
   const [ready, setReady] = useState(false);
+  const shown = useRef(false);
   const [locked, setLocked] = useState(false);
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +36,12 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
     } catch (error) { panel.current?.resume(); setError(errorMessage(error)); }
     finally { setMoving(false); }
   };
+  useEffect(() => {
+    if ((!ready && !error) || shown.current || !isDesktop()) return;
+    shown.current = true;
+    // Effects run after the restored workspace (or its startup error) is rendered.
+    void windowApi.show().catch((error: unknown) => setError(errorMessage(error)));
+  }, [ready, error]);
   useEffect(() => {
     const syncTheme = (event: StorageEvent) => { if (event.key === 'oneshell-theme') setTheme(event.newValue === 'dark' ? 'dark' : 'light'); };
     window.addEventListener('storage', syncTheme);
@@ -54,7 +62,13 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
         const stop = await store.getState().initialize();
         if (disposed) stop(); else stops.push(stop);
       }
-      if (!disposed) setReady(true);
+      if (disposed) return;
+      const session = useSshStore.getState().sessions[sessionId];
+      const server = useServerStore.getState().servers.find((server) => server.id === session?.serverId);
+      await useLocalStore.getState().open(sessionId, server?.sftpLocalPath ?? undefined);
+      if (disposed) return;
+      useRemoteDirectoryStore.getState().openContext(sessionId, server?.sftpRemotePath ?? undefined);
+      setReady(true);
     };
     void initialize().catch((error: unknown) => { if (!disposed) setError(errorMessage(error)); });
     return () => { disposed = true; stops.forEach((stop) => stop()); };

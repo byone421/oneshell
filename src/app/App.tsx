@@ -8,6 +8,7 @@ import { HomeView } from '@/presentation/components/HomeView';
 import { HostKeyDialog } from '@/presentation/components/ConnectionPanel';
 import { TerminalWorkspace } from '@/presentation/components/TerminalWorkspace';
 import { WindowControls } from '@/presentation/components/WindowControls';
+import { ExitConfirmation } from '@/presentation/components/ExitConfirmation';
 import { SftpWorkspace } from '@/presentation/components/SftpWorkspace';
 import { MonitorPanel } from '@/presentation/components/MonitorPanel';
 import { useTransferStore } from '@/presentation/stores/transfer-store';
@@ -19,7 +20,7 @@ import { ServerDialog } from '@/presentation/components/ServerDialog';
 import { GroupSettings } from '@/presentation/components/GroupSettings';
 import { activeSession, useSshStore } from '@/presentation/stores/ssh-store';
 import { isDesktop, errorMessage } from '@/infrastructure/api/ssh-api';
-import { hostSftpWorkspaces, openSftpWindow } from '@/infrastructure/api/window-api';
+import { hostSftpWorkspaces, openSftpWindow, windowApi } from '@/infrastructure/api/window-api';
 import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-settings-store';
 import { listen } from '@tauri-apps/api/event';
 import { snapshotSftpWorkspace, restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
@@ -46,7 +47,17 @@ function App() {
   const searchRef = useRef<HTMLInputElement>(null);
   const { servers, groups, selectedId, select, add, update, remove, load, error, reorderGroups } = useServerStore();
   const [sshError, setSshError] = useState<string | null>(null);
+  const [closeBlocked, setCloseBlocked] = useState(false);
   const reportWindowError = useCallback((error: unknown) => setSshError(errorMessage(error)), []);
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void windowApi.onCloseBlocked(() => setCloseBlocked(true)).then((unlisten) => {
+      if (disposed) unlisten(); else stop = unlisten;
+    }).catch(reportWindowError);
+    return () => { disposed = true; stop?.(); };
+  }, [reportWindowError]);
   useEffect(() => {
     if (!isDesktop()) return;
     let disposed = false;
@@ -150,7 +161,7 @@ function App() {
   }} onKeyDownCapture={(event) => {
     const target = event.target instanceof Element ? event.target : null;
     const editingField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]')) && !target?.closest('.xterm');
-    const action = terminalShortcut(event.nativeEvent, editingField || showForm || Boolean(target?.closest('[role="dialog"]')));
+    const action = terminalShortcut(event.nativeEvent, editingField || showForm || Boolean(target?.closest('[role="dialog"], [role="alertdialog"]')));
     if (!action) return;
     event.preventDefault(); event.stopPropagation();
     if (action === 'new') newTerminal();
@@ -167,6 +178,12 @@ function App() {
       <WindowControls onError={reportWindowError} />
     </header>
 
+    {closeBlocked && <div className="modal-backdrop"><section className="dialog sftp-dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-blocked-title" aria-describedby="close-blocked-description" onKeyDown={(event) => { if (event.key === 'Escape') setCloseBlocked(false); }}>
+      <h2 id="close-blocked-title">请先关闭 SFTP 窗口</h2>
+      <p id="close-blocked-description">仍有独立 SFTP 窗口打开。请先关闭这些窗口，或将它们移回主窗口，再关闭应用。</p>
+      <div className="dialog-footer"><button type="button" className="primary-button" autoFocus onClick={() => setCloseBlocked(false)}>知道了</button></div>
+    </section></div>}
+    <ExitConfirmation />
     <div className={`app-body ${collapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-topline">

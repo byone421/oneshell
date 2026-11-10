@@ -14,12 +14,14 @@ pub fn run() {
         atomic::{AtomicU8, Ordering},
         Arc,
     };
-    use tauri::Manager;
+    use tauri::{Emitter, Manager};
 
     let mut context = tauri::generate_context!();
     context.set_default_window_icon(Some(tauri::include_image!("icons/128x128@2x.png")));
+    let exiting = Arc::new(AtomicU8::new(0));
 
     let app = tauri::Builder::default()
+        .manage(state::ExitState(exiting.clone()))
         .plugin(tauri_plugin_opener::init())
         .manage(state::AppState {
             app_name: "OneShell",
@@ -95,7 +97,22 @@ pub fn run() {
             app.manage(application);
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let has_sftp_window = window
+                        .app_handle()
+                        .webview_windows()
+                        .keys()
+                        .any(|label| label.starts_with("sftp-"));
+                    api.prevent_close();
+                    let event = if has_sftp_window { "app://close-blocked" } else { "app://close-requested" };
+                    let _ = window.emit(event, ());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            interfaces::commands::window::app_exit,
             interfaces::commands::server_groups::group_list,
             interfaces::commands::server_groups::group_create,
             interfaces::commands::server_groups::group_update,
@@ -152,9 +169,21 @@ pub fn run() {
         ])
         .build(context)
         .expect("error while building OneShell");
-    let exiting = Arc::new(AtomicU8::new(0));
     app.run(move |app, event| {
-        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+            // Runtime exit requests share the title-bar confirmation. macOS system
+            // termination bypasses ExitRequested and needs native integration before release.
+            if code.is_none() && exiting.load(Ordering::SeqCst) == 0 {
+                if let Some(window) = app.get_webview_window("main") {
+                    api.prevent_exit();
+                    let has_sftp_window = app.webview_windows().keys().any(|label| label.starts_with("sftp-"));
+                    let event = if has_sftp_window { "app://close-blocked" } else { "app://close-requested" };
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                    let _ = window.emit(event, ());
+                    return;
+                }
+            }
             if exiting.load(Ordering::SeqCst) != 2 {
                 api.prevent_exit();
             }

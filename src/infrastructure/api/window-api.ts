@@ -2,6 +2,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { isDesktop } from './ssh-api';
 import { emitTo, listen } from '@tauri-apps/api/event';
+import { invoke } from '@tauri-apps/api/core';
 
 interface WorkspaceMessage { sessionId: string; replyTo: string; replyEvent: string; snapshot?: string }
 // Window transport only; the presentation layer owns the directory snapshot format.
@@ -42,11 +43,18 @@ export function openSftpWindow(sessionId: string, serverName?: string): Promise<
   const opening = (async () => {
     const label = `sftp-${sessionId}`;
     const existing = await WebviewWindow.getByLabel(label);
-    if (existing) { await existing.show(); await existing.setFocus(); return; }
+    if (existing) {
+      // A new window stays hidden until its workspace has been restored.
+      if (await existing.isVisible()) await existing.setFocus();
+      return;
+    }
+    const theme = localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light';
     const view = new WebviewWindow(label, {
       url: `index.html?sftpSession=${encodeURIComponent(sessionId)}`,
       title: `SFTP${serverName ? ` · ${serverName}` : ''} — OneShell`,
-      width: 1200, height: 780, dragDropEnabled: false
+      width: 1200, height: 780, dragDropEnabled: false,
+      visible: false, focus: false, theme,
+      backgroundColor: theme === 'dark' ? '#212121' : '#ffffff'
     });
     await new Promise<void>((resolve, reject) => {
       void view.once('tauri://created', () => resolve()).catch(reject);
@@ -59,6 +67,10 @@ export function openSftpWindow(sessionId: string, serverName?: string): Promise<
 }
 
 export const windowApi = {
+  show: async () => { await getCurrentWindow().show(); await getCurrentWindow().setFocus(); },
+  onCloseBlocked: (listener: () => void) => listen('app://close-blocked', listener),
+  onAppCloseRequested: (listener: () => void) => listen('app://close-requested', listener),
+  exit: (force = false) => invoke<void>('app_exit', { force }),
   minimize: () => getCurrentWindow().minimize(),
   toggleMaximize: () => getCurrentWindow().toggleMaximize(),
   close: () => getCurrentWindow().close(),

@@ -76,3 +76,17 @@
 15:25:10 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css
 15:25:36 [vite] (client) hmr update /src/presentation/styles/index.css
 15:30:13 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css
+17:05:59 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css, /src/presentation/components/SftpWorkspace.tsx, /src/presentation/components/WindowControls.tsx, /src/presentation/components/SftpPanel.tsx
+17:06:00 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css
+17:06:13 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css
+17:10:53 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css, /src/presentation/components/SftpWorkspace.tsx, /src/presentation/components/WindowControls.tsx, /src/presentation/components/SftpPanel.tsx
+17:10:54 [vite] (client) page reload src/presentation/components/SftpWindow.tsx
+17:16:56 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css, /src/presentation/components/SftpWorkspace.tsx, /src/presentation/components/WindowControls.tsx, /src/presentation/components/SftpPanel.tsx
+17:18:06 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css
+17:18:49 [vite] (client) hmr update /src/app/App.tsx, /src/presentation/styles/index.css
+17:18:50 [vite] (client) hmr update /src/presentation/styles/index.css
+17:21:05 [vite] (client) page reload tests/exit-ui.html
+17:22:03 [vite] (client) hmr update /src/presentation/components/ExitConfirmation.tsx, /src/presentation/styles/index.css
+17:23:19 [vite] (client) hmr update /tests/exit-ui.tsx
+17:23:19 [vite] (client) hmr invalidate /tests/exit-ui.tsx Could not Fast Refresh ("true" export is incompatible). Learn more at https://github.com/vitejs/vite-plugin-react/tree/main/packages/plugin-react#consistent-components-exports
+17:23:19 [vite] (client) page reload tests/exit-ui.tsx

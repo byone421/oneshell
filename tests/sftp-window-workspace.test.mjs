@@ -9,7 +9,7 @@ async function transport() {
       build.onResolve({ filter: /^@tauri-apps\/api\// }, ({ path }) => ({ path, namespace: 'window-test' }));
       build.onResolve({ filter: /^\.\/ssh-api$/ }, () => ({ path: 'desktop', namespace: 'window-test' }));
       build.onLoad({ filter: /.*/, namespace: 'window-test' }, ({ path }) => ({ contents:
-        path === 'desktop' ? 'export const isDesktop = () => true;' : path.endsWith('/event') ? `
+        path === 'desktop' ? 'export const isDesktop = () => true;' : path.endsWith('/core') ? 'export const invoke = async () => {};' : path.endsWith('/event') ? `
           const handlers = new Map();
           export async function listen(event, handler) {
             handlers.set(event, handler);
@@ -18,7 +18,20 @@ async function transport() {
           export async function emitTo(target, event, payload) {
             await handlers.get(event)?.({ payload });
           }
-        ` : path.endsWith('/webviewWindow') ? 'export const WebviewWindow = {};' : `
+        ` : path.endsWith('/webviewWindow') ? `
+          const windows = new Map();
+          export class WebviewWindow {
+            constructor(label, options) {
+              this.label = label; this.options = options; this.visible = options.visible;
+              this.calls = []; windows.set(label, this); globalThis.createdSftpWindow = this;
+            }
+            static async getByLabel(label) { return windows.get(label) ?? null; }
+            async once(event, listener) { if (event === 'tauri://created') queueMicrotask(listener); }
+            async isVisible() { return this.visible; }
+            async show() { this.visible = true; this.calls.push('show'); }
+            async setFocus() { this.calls.push('focus'); }
+          }
+        ` : `
           export const getCurrentWindow = () => ({ label: 'sftp-test', onCloseRequested: (listener) => {
             globalThis.windowCloseTest = async () => {
               let prevented = false;
@@ -26,7 +39,9 @@ async function transport() {
               return prevented;
             };
             return () => { delete globalThis.windowCloseTest; };
-          }, destroy: async () => { globalThis.windowDestroyed = true; } });
+          }, destroy: async () => { globalThis.windowDestroyed = true; },
+          show: () => globalThis.createdSftpWindow.show(),
+          setFocus: () => globalThis.createdSftpWindow.setFocus() });
         ` }));
     } }]
   });
@@ -42,6 +57,32 @@ test('window exchange reads the main snapshot and acknowledges writes before ret
   assert.equal(await api.exchangeSftpWorkspace('ssh-a', next), next);
   assert.equal(memory.get('ssh-a'), next);
   stop();
+});
+
+test('SFTP startup stays hidden until the rendered workspace is ready, including repeated opens', async () => {
+  const api = await transport();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => 'dark' };
+  try {
+    await Promise.all([api.openSftpWindow('startup'), api.openSftpWindow('startup')]);
+    const view = globalThis.createdSftpWindow;
+    assert.equal(view.visible, false);
+    assert.equal(view.options.focus, false);
+    assert.equal(view.options.backgroundColor, '#212121');
+    assert.equal(view.options.theme, 'dark');
+    await api.openSftpWindow('startup');
+    assert.deepEqual(view.calls, [], 'reopening during initialization must not reveal the blank window');
+    await api.windowApi.show();
+    assert.equal(view.visible, true);
+    assert.deepEqual(view.calls, ['show', 'focus']);
+    await api.openSftpWindow('startup');
+    assert.equal(globalThis.createdSftpWindow, view);
+    assert.deepEqual(view.calls, ['show', 'focus', 'focus']);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+    delete globalThis.createdSftpWindow;
+  }
 });
 
 test('window exchange reports snapshot restore errors without acknowledging success', async () => {
