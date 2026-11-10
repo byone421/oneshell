@@ -11,9 +11,10 @@ use crate::{
 use async_trait::async_trait;
 use russh_sftp::{
     client::{error::Error, RawSftpSession},
-    protocol::{FileAttributes, Packet, StatusCode},
+    protocol::{FileAttributes, OpenFlags, Packet, StatusCode},
 };
-use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{collections::HashMap, future::Future, path::Path, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -28,6 +29,7 @@ pub(super) struct Remote {
     client: RawSftpSession,
     posix_rename: bool,
     cancel: CancellationToken,
+    session_id: String,
 }
 struct OpeningChannel {
     channel: Option<russh::Channel<russh::client::Msg>>,
@@ -145,6 +147,191 @@ impl Remote {
         }
     }
 }
+fn fingerprint(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+async fn remove_tree(remote: &Remote, root: &str) -> Result<()> {
+    let mut pending = vec![(root.to_owned(), false)];
+    while let Some((path, remove_directory)) = pending.pop() {
+        let attrs = remote.client.lstat(&path).await.map_err(sftp_error)?.attrs;
+        if attrs.permissions.unwrap_or(0) & 0o170000 == 0o040000 && !remove_directory {
+            let handle = remote
+                .client
+                .opendir(path.clone())
+                .await
+                .map_err(sftp_error)?
+                .handle;
+            let children = async {
+                let mut children = Vec::new();
+                loop {
+                    match remote.client.readdir(&handle).await {
+                        Ok(entries) => {
+                            for entry in entries.files {
+                                if entry.filename != "." && entry.filename != ".." {
+                                    children.push(child_path(&path, &entry.filename)?);
+                                }
+                            }
+                        }
+                        Err(Error::Status(status)) if status.status_code == StatusCode::Eof => {
+                            break
+                        }
+                        Err(error) => return Err(sftp_error(error)),
+                    }
+                }
+                Ok(children)
+            }
+            .await;
+            let closed = remote.client.close(handle).await.map_err(sftp_error);
+            let children = children?;
+            closed?;
+            pending.push((path, true));
+            pending.extend(children.into_iter().rev().map(|child| (child, false)));
+        } else if attrs.permissions.unwrap_or(0) & 0o170000 == 0o040000 {
+            remote.client.rmdir(&path).await.map_err(sftp_error)?;
+        } else {
+            // lstat keeps symlinks and special files from being followed during recursive removal.
+            remote.client.remove(&path).await.map_err(sftp_error)?;
+        }
+    }
+    Ok(())
+}
+async fn change_permissions_tree(
+    remote: &Remote,
+    root: &str,
+    permissions: u32,
+    recursive: bool,
+) -> Result<()> {
+    let mut pending = vec![(root.to_owned(), false)];
+    while let Some((path, process_directory)) = pending.pop() {
+        let attrs = remote.client.lstat(&path).await.map_err(sftp_error)?.attrs;
+        let mode = attrs.permissions.unwrap_or(0);
+        let file_type = mode & 0o170000;
+        if file_type == 0o120000 || !matches!(file_type, 0o040000 | 0o100000) {
+            continue;
+        }
+        if file_type == 0o040000 && recursive && !process_directory {
+            let handle = remote
+                .client
+                .opendir(path.clone())
+                .await
+                .map_err(sftp_error)?
+                .handle;
+            let children = async {
+                let mut children = Vec::new();
+                loop {
+                    match remote.client.readdir(&handle).await {
+                        Ok(entries) => {
+                            for entry in entries.files {
+                                if entry.filename != "." && entry.filename != ".." {
+                                    children.push(child_path(&path, &entry.filename)?);
+                                }
+                            }
+                        }
+                        Err(Error::Status(status)) if status.status_code == StatusCode::Eof => {
+                            break
+                        }
+                        Err(error) => return Err(sftp_error(error)),
+                    }
+                }
+                Ok(children)
+            }
+            .await;
+            let closed = remote.client.close(handle).await.map_err(sftp_error);
+            let children = children?;
+            closed?;
+            pending.push((path, true));
+            pending.extend(children.into_iter().rev().map(|child| (child, false)));
+        } else {
+            let mut updated = FileAttributes::empty();
+            updated.permissions = Some((mode & !0o777) | permissions);
+            remote
+                .client
+                .setstat(&path, updated)
+                .await
+                .map_err(sftp_error)?;
+        }
+    }
+    Ok(())
+}
+async fn editable_target(remote: &Remote, path: &str) -> Result<FileAttributes> {
+    let attrs = match remote.client.lstat(path).await {
+        Ok(attrs) => attrs.attrs,
+        Err(error) if missing(&error) => return Err(SshError::EditTargetUnavailable),
+        Err(error) => return Err(sftp_error(error)),
+    };
+    if attrs.permissions.unwrap_or(0) & 0o170000 != 0o100000 {
+        return Err(SshError::EditTargetUnavailable);
+    }
+    Ok(attrs)
+}
+async fn remote_fingerprint(remote: &Remote, path: &str) -> Result<String> {
+    let handle = remote
+        .client
+        .open(path, OpenFlags::READ, FileAttributes::empty())
+        .await
+        .map_err(sftp_error)?
+        .handle;
+    let result = async {
+        let mut hasher = Sha256::new();
+        let mut offset = 0;
+        loop {
+            match remote.client.read(&handle, offset, 65536).await {
+                Ok(data) if !data.data.is_empty() => {
+                    offset += data.data.len() as u64;
+                    hasher.update(data.data);
+                }
+                Err(Error::Status(status)) if status.status_code == StatusCode::Eof => break,
+                Err(error) => return Err(sftp_error(error)),
+                _ => return Err(SshError::SftpError),
+            }
+        }
+        Ok(format!("{:x}", hasher.finalize()))
+    }
+    .await;
+    let closed = remote.client.close(handle).await.map_err(sftp_error);
+    let value = result?;
+    closed?;
+    Ok(value)
+}
+async fn finish_edit_write(
+    remote: &Remote,
+    temp: &str,
+    path: &str,
+    handle: &str,
+    permissions: Option<u32>,
+    expected: &str,
+    overwrite: bool,
+    content_fingerprint: String,
+) -> Result<String> {
+    let result = async {
+        if let Some(mode) = permissions {
+            let mut attrs = FileAttributes::empty();
+            attrs.permissions = Some(mode);
+            remote
+                .client
+                .fsetstat(handle, attrs)
+                .await
+                .map_err(sftp_error)?;
+        }
+        remote
+            .client
+            .close(handle.to_owned())
+            .await
+            .map_err(sftp_error)?;
+        editable_target(remote, path).await?;
+        if !overwrite && remote_fingerprint(remote, path).await? != expected {
+            return Err(SshError::FileChanged);
+        }
+        remote.commit(temp, path, true).await
+    }
+    .await;
+    if result.is_err() {
+        let _ = remote.client.close(handle.to_owned()).await;
+        let _ = remote.client.remove(temp).await;
+    }
+    result?;
+    Ok(content_fingerprint)
+}
 fn remote_file(path: String, attrs: FileAttributes) -> RemoteFile {
     // Mask the file-type bits exactly; FIFO/socket modes must not appear as directories.
     let file_type = match attrs.permissions.unwrap_or(0) & 0o170000 {
@@ -161,6 +348,8 @@ fn remote_file(path: String, attrs: FileAttributes) -> RemoteFile {
         size: attrs.size,
         permissions: attrs.permissions,
         modified_at: attrs.mtime.map(u64::from),
+        owner_id: attrs.uid,
+        owner_name: None,
     }
 }
 
@@ -176,6 +365,45 @@ pub struct SftpManager {
     cancel: CancellationToken,
     history: Arc<dyn TransferHistory>,
     events: Arc<dyn TransferEvents>,
+    owner_names: Arc<Mutex<HashMap<(String, u32), String>>>,
+}
+
+// Queue history belongs to the live SSH connection and never survives an app restart.
+pub struct SessionTransferHistory {
+    sessions: Arc<SessionManager>,
+    entries: Mutex<HashMap<String, (CancellationToken, HashMap<String, Transfer>)>>,
+}
+impl SessionTransferHistory {
+    pub fn new(sessions: Arc<SessionManager>) -> Self {
+        Self {
+            sessions,
+            entries: Mutex::default(),
+        }
+    }
+}
+#[async_trait]
+impl TransferHistory for SessionTransferHistory {
+    async fn save_transfer(&self, transfer: &Transfer) -> Result<()> {
+        let session = self.sessions.entry(&transfer.session_id).await?;
+        let mut entries = self.entries.lock().await;
+        entries.retain(|_, (cancel, _)| !cancel.is_cancelled());
+        if !session.cancel.is_cancelled() {
+            entries
+                .entry(transfer.session_id.clone())
+                .or_insert_with(|| (session.cancel.clone(), HashMap::new()))
+                .1
+                .insert(transfer.transfer_id.clone(), transfer.clone());
+        }
+        Ok(())
+    }
+    async fn list_transfers(&self) -> Result<Vec<Transfer>> {
+        let mut entries = self.entries.lock().await;
+        entries.retain(|_, (cancel, _)| !cancel.is_cancelled());
+        Ok(entries
+            .values()
+            .flat_map(|(_, transfers)| transfers.values().cloned())
+            .collect())
+    }
 }
 impl SftpManager {
     pub fn new(
@@ -194,6 +422,7 @@ impl SftpManager {
             cancel: CancellationToken::new(),
             history,
             events,
+            owner_names: Arc::default(),
         }
     }
     async fn connect(&self, session_id: &str, cancel: CancellationToken) -> Result<Remote> {
@@ -268,6 +497,7 @@ impl SftpManager {
             ),
             posix_rename: false,
             cancel,
+            session_id: session_id.to_owned(),
         };
         let version = remote
             .call(async { remote.client.init().await.map_err(sftp_error) })
@@ -285,6 +515,103 @@ impl SftpManager {
             .get(id)
             .cloned()
             .ok_or(SshError::SessionClosed)
+    }
+    async fn enrich_owners(
+        &self,
+        mut listing: DirectoryListing,
+        session_id: &str,
+    ) -> DirectoryListing {
+        let ids: Vec<_> = listing
+            .files
+            .iter()
+            .filter_map(|file| file.owner_id)
+            .collect();
+        let names = self.resolve_owner_names(session_id, &ids).await;
+        for file in &mut listing.files {
+            file.owner_name = file.owner_id.and_then(|id| names.get(&id).cloned());
+        }
+        listing
+    }
+    async fn resolve_owner_names(&self, session_id: &str, ids: &[u32]) -> HashMap<u32, String> {
+        let mut requested: Vec<_> = ids.iter().copied().collect();
+        requested.sort_unstable();
+        requested.dedup();
+        let cached = self.owner_names.lock().await;
+        let mut names: HashMap<_, _> = requested
+            .iter()
+            .filter_map(|id| {
+                cached
+                    .get(&(session_id.into(), *id))
+                    .map(|name| (*id, name.clone()))
+            })
+            .collect();
+        drop(cached);
+        let missing: Vec<_> = requested
+            .into_iter()
+            .filter(|id| !names.contains_key(id))
+            .collect();
+        if missing.is_empty() {
+            return names;
+        }
+        let Ok(session) = self.sessions.entry(session_id).await else {
+            return names;
+        };
+        let handle = {
+            let inner = session.inner.lock().await;
+            if inner.info.status != SshConnectionStatus::Connected {
+                return names;
+            }
+            let Some(handle) = inner.handle.clone() else {
+                return names;
+            };
+            handle
+        };
+        // Only validated numeric SFTP attributes are interpolated into this read-only lookup.
+        let command = format!(
+            "getent passwd {}",
+            missing
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let lookup = async {
+            let mut channel = handle
+                .channel_open_session()
+                .await
+                .map_err(|_| SshError::SftpError)?;
+            channel
+                .exec(true, command)
+                .await
+                .map_err(|_| SshError::SftpError)?;
+            let mut output = Vec::new();
+            while let Some(message) = channel.wait().await {
+                match message {
+                    russh::ChannelMsg::Data { data } => {
+                        if output.len() + data.len() > 1024 * 1024 {
+                            return Err(SshError::SftpError);
+                        }
+                        output.extend_from_slice(&data);
+                    }
+                    russh::ChannelMsg::Close => break,
+                    russh::ChannelMsg::Failure | russh::ChannelMsg::ExitSignal { .. } => {
+                        return Err(SshError::SftpError)
+                    }
+                    _ => (),
+                }
+            }
+            Ok(output)
+        };
+        let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(5), lookup).await else {
+            return names;
+        };
+        let resolved = parse_owner_names(&output, &missing);
+        let mut cached = self.owner_names.lock().await;
+        for (id, name) in &resolved {
+            cached.insert((session_id.into(), *id), name.clone());
+        }
+        names.extend(resolved);
+        names
     }
 }
 #[async_trait]
@@ -320,6 +647,8 @@ impl SftpFiles for SftpManager {
                         },
                         size: Some(attrs.len()),
                         permissions: None,
+                        owner_id: None,
+                        owner_name: None,
                         modified_at: attrs
                             .modified()
                             .ok()
@@ -352,7 +681,9 @@ impl SftpFiles for SftpManager {
             self.connect(session_id, session.cancel.child_token())
                 .await?,
         );
-        let listing = remote.call(remote.listing(".")).await?;
+        let listing = self
+            .enrich_owners(remote.call(remote.listing(".")).await?, &remote.session_id)
+            .await;
         let mut browsers = self.browsers.write().await;
         if self.cancel.is_cancelled() || browsers.contains_key(id) {
             return Err(SshError::SftpError);
@@ -378,16 +709,282 @@ impl SftpFiles for SftpManager {
     }
     async fn list(&self, id: &str, path: &str) -> Result<DirectoryListing> {
         let remote = self.browser(id).await?;
-        remote.call(remote.listing(path)).await
+        let listing = remote.call(remote.listing(path)).await?;
+        Ok(self.enrich_owners(listing, &remote.session_id).await)
     }
     async fn stat(&self, id: &str, path: &str) -> Result<RemoteFile> {
         let remote = self.browser(id).await?;
+        let (mut file, owner_id) = remote
+            .call(async {
+                let attrs = remote.client.lstat(path).await.map_err(sftp_error)?.attrs;
+                let owner_id = attrs.uid;
+                Ok((remote_file(path.into(), attrs), owner_id))
+            })
+            .await?;
+        if let Some(uid) = owner_id {
+            file.owner_name = self
+                .resolve_owner_names(&remote.session_id, &[uid])
+                .await
+                .remove(&uid);
+        }
+        Ok(file)
+    }
+    async fn read_file(&self, id: &str, path: &str) -> Result<Vec<u8>> {
+        let remote = self.browser(id).await?;
         remote
             .call(async {
-                Ok(remote_file(
-                    path.into(),
-                    remote.client.lstat(path).await.map_err(sftp_error)?.attrs,
-                ))
+                let attrs = editable_target(&remote, path).await?;
+                if attrs.size.unwrap_or(0) > 2 * 1024 * 1024 {
+                    return Err(SshError::EditFileTooLarge);
+                }
+                let handle = remote
+                    .client
+                    .open(path, OpenFlags::READ, FileAttributes::empty())
+                    .await
+                    .map_err(sftp_error)?
+                    .handle;
+                let result = async {
+                    let mut bytes = Vec::with_capacity(attrs.size.unwrap_or(0) as usize);
+                    let mut offset = 0;
+                    loop {
+                        match remote.client.read(&handle, offset, 65536).await {
+                            Ok(data) if !data.data.is_empty() => {
+                                offset += data.data.len() as u64;
+                                if offset > 2 * 1024 * 1024 {
+                                    return Err(SshError::EditFileTooLarge);
+                                }
+                                bytes.extend_from_slice(&data.data);
+                            }
+                            Err(Error::Status(status)) if status.status_code == StatusCode::Eof => {
+                                break
+                            }
+                            Err(error) => return Err(sftp_error(error)),
+                            _ => return Err(SshError::SftpError),
+                        }
+                    }
+                    Ok(bytes)
+                }
+                .await;
+                let closed = remote.client.close(handle).await.map_err(sftp_error);
+                let bytes = result?;
+                closed?;
+                Ok(bytes)
+            })
+            .await
+    }
+    async fn write_file(
+        &self,
+        id: &str,
+        path: &str,
+        content: Vec<u8>,
+        expected: &str,
+        overwrite: bool,
+    ) -> Result<String> {
+        let remote = self.browser(id).await?;
+        remote
+            .call(async {
+                let attrs = editable_target(&remote, path).await?;
+                if !overwrite && remote_fingerprint(&remote, path).await? != expected {
+                    return Err(SshError::FileChanged);
+                }
+                let temp = format!("{}.oneshell-{}.tmp", path, uuid::Uuid::new_v4());
+                let mut file_attrs = FileAttributes::empty();
+                file_attrs.permissions = Some(0o600);
+                let handle = remote
+                    .client
+                    .open(
+                        &temp,
+                        OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                        file_attrs,
+                    )
+                    .await
+                    .map_err(sftp_error)?
+                    .handle;
+                let result = async {
+                    for (index, chunk) in content.chunks(65536).enumerate() {
+                        remote
+                            .client
+                            .write(&handle, (index * 65536) as u64, chunk.to_vec())
+                            .await
+                            .map_err(sftp_error)?;
+                    }
+                    finish_edit_write(
+                        &remote,
+                        &temp,
+                        path,
+                        &handle,
+                        attrs.permissions.map(|mode| mode & 0o777),
+                        expected,
+                        overwrite,
+                        fingerprint(&content),
+                    )
+                    .await
+                }
+                .await;
+                if result.is_err() {
+                    let _ = remote.client.close(handle.clone()).await;
+                    let _ = remote.client.remove(&temp).await;
+                }
+                result
+            })
+            .await
+    }
+    async fn stage_external_file(&self, id: &str, path: &str, local_path: &Path) -> Result<String> {
+        use tokio::io::AsyncWriteExt;
+        let remote = self.browser(id).await?;
+        remote
+            .call(async {
+                editable_target(&remote, path).await?;
+                let handle = remote
+                    .client
+                    .open(path, OpenFlags::READ, FileAttributes::empty())
+                    .await
+                    .map_err(sftp_error)?
+                    .handle;
+                let target_result = tokio::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(local_path)
+                    .await;
+                let mut target = match target_result {
+                    Ok(file) => file,
+                    Err(_) => {
+                        let _ = remote.client.close(handle).await;
+                        return Err(SshError::TransferError);
+                    }
+                };
+                let result = async {
+                    let mut hasher = Sha256::new();
+                    let mut offset = 0;
+                    loop {
+                        match remote.client.read(&handle, offset, 65536).await {
+                            Ok(data) if !data.data.is_empty() => {
+                                offset += data.data.len() as u64;
+                                target
+                                    .write_all(&data.data)
+                                    .await
+                                    .map_err(|_| SshError::TransferError)?;
+                                hasher.update(&data.data);
+                            }
+                            Err(Error::Status(status)) if status.status_code == StatusCode::Eof => {
+                                break
+                            }
+                            Err(error) => return Err(sftp_error(error)),
+                            _ => return Err(SshError::SftpError),
+                        }
+                    }
+                    target
+                        .sync_all()
+                        .await
+                        .map_err(|_| SshError::TransferError)?;
+                    Ok(format!("{:x}", hasher.finalize()))
+                }
+                .await;
+                let closed = remote.client.close(handle).await.map_err(sftp_error);
+                let value = match result {
+                    Ok(value) => value,
+                    Err(error) => {
+                        let _ = tokio::fs::remove_file(local_path).await;
+                        return Err(error);
+                    }
+                };
+                closed?;
+                Ok(value)
+            })
+            .await
+    }
+    async fn write_file_from_local(
+        &self,
+        id: &str,
+        path: &str,
+        local_path: &Path,
+        expected: &str,
+        expected_local: &str,
+        overwrite: bool,
+    ) -> Result<String> {
+        use tokio::io::AsyncReadExt;
+        let mut source = tokio::fs::File::open(local_path)
+            .await
+            .map_err(|_| SshError::TransferError)?;
+        let metadata = source
+            .metadata()
+            .await
+            .map_err(|_| SshError::TransferError)?;
+        if !metadata.is_file() {
+            return Err(SshError::InvalidInput("只能编辑普通文件".into()));
+        }
+        let remote = self.browser(id).await?;
+        remote
+            .call(async {
+                let attrs = editable_target(&remote, path).await?;
+                let current = match editable_target(&remote, path).await {
+                    Ok(_) => remote_fingerprint(&remote, path).await?,
+                    Err(SshError::EditTargetUnavailable) => {
+                        return Err(SshError::EditTargetUnavailable)
+                    }
+                    Err(error) => return Err(error),
+                };
+                if !overwrite && current != expected {
+                    return Err(SshError::FileChanged);
+                }
+                let temp = format!("{}.oneshell-{}.tmp", path, uuid::Uuid::new_v4());
+                let mut file_attrs = FileAttributes::empty();
+                file_attrs.permissions = Some(0o600);
+                let handle = remote
+                    .client
+                    .open(
+                        &temp,
+                        OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                        file_attrs,
+                    )
+                    .await
+                    .map_err(sftp_error)?
+                    .handle;
+                let result = async {
+                    let mut hasher = Sha256::new();
+                    let mut buffer = vec![0; 65536];
+                    let mut offset = 0;
+                    loop {
+                        let count = source
+                            .read(&mut buffer)
+                            .await
+                            .map_err(|_| SshError::TransferError)?;
+                        if count == 0 {
+                            break;
+                        }
+                        remote
+                            .client
+                            .write(&handle, offset, buffer[..count].to_vec())
+                            .await
+                            .map_err(sftp_error)?;
+                        hasher.update(&buffer[..count]);
+                        offset += count as u64;
+                    }
+                    if offset != metadata.len() {
+                        return Err(SshError::TransferError);
+                    }
+                    let content_fingerprint = format!("{:x}", hasher.finalize());
+                    if content_fingerprint != expected_local {
+                        return Err(SshError::ExternalCopyChanged);
+                    }
+                    finish_edit_write(
+                        &remote,
+                        &temp,
+                        path,
+                        &handle,
+                        attrs.permissions.map(|mode| mode & 0o777),
+                        expected,
+                        overwrite,
+                        content_fingerprint,
+                    )
+                    .await
+                }
+                .await;
+                if result.is_err() {
+                    let _ = remote.client.close(handle.clone()).await;
+                    let _ = remote.client.remove(&temp).await;
+                }
+                result
             })
             .await
     }
@@ -404,20 +1001,26 @@ impl SftpFiles for SftpManager {
             })
             .await
     }
-    async fn remove(&self, id: &str, path: &str) -> Result<()> {
+    async fn change_permissions(
+        &self,
+        id: &str,
+        path: &str,
+        permissions: u32,
+        recursive: bool,
+    ) -> Result<()> {
         let remote = self.browser(id).await?;
         remote
-            .call(async {
-                let attrs = remote.client.lstat(path).await.map_err(sftp_error)?.attrs;
-                if attrs.permissions.unwrap_or(0) & 0o170000 == 0o040000 {
-                    remote.client.rmdir(path).await
-                } else {
-                    remote.client.remove(path).await
-                }
-                .map_err(sftp_error)?;
-                Ok(())
-            })
+            .call(change_permissions_tree(
+                &remote,
+                path,
+                permissions,
+                recursive,
+            ))
             .await
+    }
+    async fn remove(&self, id: &str, path: &str) -> Result<()> {
+        let remote = self.browser(id).await?;
+        remote.call(remove_tree(&remote, path)).await
     }
     async fn rename(&self, id: &str, from: &str, to: &str) -> Result<()> {
         let remote = self.browser(id).await?;
@@ -471,6 +1074,20 @@ impl SftpFiles for SftpManager {
         self.tasks.close();
         self.tasks.wait().await;
     }
+}
+
+fn parse_owner_names(output: &[u8], requested: &[u32]) -> HashMap<u32, String> {
+    let requested: std::collections::HashSet<_> = requested.iter().copied().collect();
+    String::from_utf8_lossy(output)
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split(':');
+            let name = fields.next()?;
+            fields.next()?;
+            let uid = fields.next()?.parse::<u32>().ok()?;
+            (requested.contains(&uid) && !name.is_empty()).then(|| (uid, name.to_owned()))
+        })
+        .collect()
 }
 
 pub struct NativeFilePicker;

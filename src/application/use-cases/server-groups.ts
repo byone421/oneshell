@@ -13,6 +13,7 @@ export function createGroupUseCases(repository: ServerGroupRepository) {
     list: () => repository.list(),
     create: (input: ServerGroupInput) => repository.create(validateGroup(input)),
     update: (id: string, input: ServerGroupInput) => repository.update(id, validateGroup(input)),
+    reorder: (ids: string[]) => repository.reorder(ids),
     remove: (id: string) => repository.remove(id)
   };
 }

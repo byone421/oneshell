@@ -16,6 +16,11 @@ export function localSelection(files: LocalEntry[], selected: string[], anchor: 
 export const createUploadUseCases = (gateway: UploadGateway) => ({
   resolve: (...args: Parameters<UploadGateway['resolve']>) => gateway.resolve(...args),
   localList: (...args: Parameters<UploadGateway['localList']>) => gateway.localList(...args),
+  localReadText: (...args: Parameters<UploadGateway['localReadText']>) => gateway.localReadText(...args),
+  localWriteText: (...args: Parameters<UploadGateway['localWriteText']>) => gateway.localWriteText(...args),
+  localRename: (...args: Parameters<UploadGateway['localRename']>) => gateway.localRename(...args),
+  localRemove: (...args: Parameters<UploadGateway['localRemove']>) => gateway.localRemove(...args),
+  localOpen: (...args: Parameters<UploadGateway['localOpen']>) => gateway.localOpen(...args),
   async openLocalDirectory(path?: string) {
     if (path) {
       try { return await gateway.localList(path); }

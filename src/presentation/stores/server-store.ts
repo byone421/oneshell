@@ -23,6 +23,7 @@ interface ServerState {
   addGroup: (input: ServerGroupInput) => Promise<ServerGroup>;
   updateGroup: (id: string, input: ServerGroupInput) => Promise<void>;
   removeGroup: (id: string) => Promise<void>;
+  reorderGroups: (ids: string[]) => Promise<void>;
   add: (values: ServerFormValues) => Promise<void>;
   update: (id: string, values: ServerFormValues) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -56,6 +57,7 @@ export const useServerStore = create<ServerState>((set, get) => ({
     await groupUseCases.remove(id);
     set((state) => ({ groups: state.groups.filter((g) => g.id !== id), servers: state.servers.map((server) => server.groupId === id ? { ...server, groupId: null, updatedAt: new Date().toISOString() } : server) }));
   },
+  reorderGroups: async (ids) => { set({ groups: await groupUseCases.reorder(ids) }); },
   add: async (values) => {
     let server = service.create(values);
     if (isDesktop()) server = await saveServer(server, values);

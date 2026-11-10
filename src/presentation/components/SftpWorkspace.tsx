@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import { SftpPanel } from './SftpPanel';
+import { useSftpSettings } from '@/presentation/stores/sftp-settings-store';
+import { openSftpWindow } from '@/infrastructure/api/window-api';
+import { errorMessage } from '@/infrastructure/api/ssh-api';
+import { useTransferStore } from '@/presentation/stores/transfer-store';
 
-type Position = 'right' | 'bottom';
 export function SftpWorkspace({ children, open, sessionId, serverName, servers, onClose }: {
   children: ReactNode; open: boolean; sessionId: string | null; serverName?: string; servers: Server[]; onClose: () => void;
 }) {
@@ -11,20 +14,27 @@ export function SftpWorkspace({ children, open, sessionId, serverName, servers, 
   const [width, setWidth] = useState<number | null>(null);
   const [height, setHeight] = useState(40);
   const [queueHeight, setQueueHeight] = useState(35);
-  const [position, setPosition] = useState<Position>(() => {
-    try { return localStorage.getItem('oneshell-sftp-position') === 'bottom' ? 'bottom' : 'right'; }
-    catch { return 'right'; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem('oneshell-sftp-position', position); }
-    catch { /* Layout remains usable when browser storage is unavailable. */ }
-  }, [position]);
+  const { position: preferredPosition, setPosition } = useSftpSettings();
+  const position = preferredPosition === 'bottom' ? 'bottom' : 'right';
+  const [windowError, setWindowError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const downloads = useTransferStore((state) => state.downloads);
+  const detach = async () => {
+    if (!sessionId || opening || locked) return;
+    if (downloads.length) { setWindowError('有待处理的下载冲突或失败任务，请先完成处理再打开新窗口。'); return; }
+    setOpening(true); setWindowError(null);
+    try { await openSftpWindow(sessionId, serverName); setPosition('window'); onClose(); }
+    catch (error) { setWindowError(errorMessage(error)); }
+    finally { setOpening(false); }
+  };
 
   const resize = (x: number, y: number) => {
     const box = workspace.current?.getBoundingClientRect();
     if (!box) return;
-    if (position === 'right') setWidth(Math.max(Math.min(160, box.width * 0.5), Math.min(box.right - x, box.width * 0.8)));
-    else setHeight(Math.max(20, Math.min(75, (box.bottom - y) / box.height * 100)));
+    // Keep a small edge available so a collapsed panel can be dragged open again.
+    if (position === 'right') setWidth(Math.max(Math.min(8, box.width * 0.8), Math.min(box.right - x, box.width * 0.8)));
+    else if (box.height) setHeight(Math.max(Math.min(8 / box.height * 100, 75), Math.min(75, (box.bottom - y) / box.height * 100)));
   };
   return <div ref={workspace} className="workspace-split" data-sftp-position={open ? position : undefined}
     style={{ '--sftp-width': width === null ? '480px' : `${width}px`, '--sftp-max-width': width === null ? '50%' : '80%', '--sftp-height': `${height}%` } as CSSProperties}>
@@ -32,7 +42,7 @@ export function SftpWorkspace({ children, open, sessionId, serverName, servers, 
     {open && <aside className="sftp-dock" aria-label="SFTP 文件管理">
       <div className="sftp-resizer" role="separator" tabIndex={0} aria-label="调整文件面板大小"
         aria-orientation={position === 'right' ? 'vertical' : 'horizontal'}
-        aria-valuemin={position === 'right' ? 0 : 20} aria-valuemax={position === 'right' ? 80 : 75}
+        aria-valuemin={0} aria-valuemax={position === 'right' ? 80 : 75}
         aria-valuenow={position === 'right' ? Math.round((width ?? Math.min(480, (workspace.current?.clientWidth ?? 960) * 0.5)) / (workspace.current?.clientWidth || 960) * 100) : Math.round(height)}
         onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
         onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX, e.clientY); }}
@@ -48,10 +58,12 @@ export function SftpWorkspace({ children, open, sessionId, serverName, servers, 
         <div className="sftp-position" role="group" aria-label="文件面板位置">
           <button aria-pressed={position === 'right'} onClick={() => setPosition('right')}>右侧</button>
           <button aria-pressed={position === 'bottom'} onClick={() => setPosition('bottom')}>下方</button>
+          <button aria-pressed={false} disabled={!sessionId || opening || locked || downloads.length > 0} title={downloads.length ? '请先处理待确认或失败的下载' : '在新窗口打开 SFTP'} onClick={() => void detach()}>新窗口</button>
         </div>
-        <button className="icon-button" title="关闭文件面板" aria-label="关闭文件面板" onClick={onClose}><X size={15} /></button>
+        <button className="icon-button" title="关闭文件面板" aria-label="关闭文件面板" disabled={locked} onClick={onClose}><X size={15} /></button>
       </div></div>
-      <SftpPanel key={sessionId ?? 'no-terminal'} sessionId={sessionId} servers={servers} queueHeight={queueHeight} onQueueHeight={setQueueHeight} />
+      {windowError && <p className="sftp-error" role="alert">{windowError}</p>}
+      <SftpPanel onInteractionLockChange={setLocked} key={sessionId ?? 'no-terminal'} sessionId={sessionId} servers={servers} queueHeight={queueHeight} onQueueHeight={setQueueHeight} />
     </aside>}
   </div>;
 }

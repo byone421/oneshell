@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+
+async function transport() {
+  const { outputFiles } = await build({
+    entryPoints: ['src/infrastructure/api/window-api.ts'], bundle: true, write: false, format: 'esm', platform: 'node',
+    plugins: [{ name: 'window-test-transport', setup(build) {
+      build.onResolve({ filter: /^@tauri-apps\/api\// }, ({ path }) => ({ path, namespace: 'window-test' }));
+      build.onResolve({ filter: /^\.\/ssh-api$/ }, () => ({ path: 'desktop', namespace: 'window-test' }));
+      build.onLoad({ filter: /.*/, namespace: 'window-test' }, ({ path }) => ({ contents:
+        path === 'desktop' ? 'export const isDesktop = () => true;' : path.endsWith('/event') ? `
+          const handlers = new Map();
+          export async function listen(event, handler) {
+            handlers.set(event, handler);
+            return () => handlers.delete(event);
+          }
+          export async function emitTo(target, event, payload) {
+            await handlers.get(event)?.({ payload });
+          }
+        ` : path.endsWith('/webviewWindow') ? 'export const WebviewWindow = {};' : `
+          export const getCurrentWindow = () => ({ label: 'sftp-test', onCloseRequested: (listener) => {
+            globalThis.windowCloseTest = async () => {
+              let prevented = false;
+              await listener({ preventDefault: () => { prevented = true; } });
+              return prevented;
+            };
+            return () => { delete globalThis.windowCloseTest; };
+          }, destroy: async () => { globalThis.windowDestroyed = true; } });
+        ` }));
+    } }]
+  });
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+}
+
+test('window exchange reads the main snapshot and acknowledges writes before returning', async () => {
+  const api = await transport();
+  const memory = new Map([['ssh-a', '{"local":"a","remote":"b"}']]);
+  const stop = await api.hostSftpWorkspaces((session) => memory.get(session) ?? '{}', (session, snapshot) => memory.set(session, snapshot));
+  assert.equal(await api.exchangeSftpWorkspace('ssh-a'), '{"local":"a","remote":"b"}');
+  const next = '{"local":"new","remote":"changed"}';
+  assert.equal(await api.exchangeSftpWorkspace('ssh-a', next), next);
+  assert.equal(memory.get('ssh-a'), next);
+  stop();
+});
+
+test('window exchange reports snapshot restore errors without acknowledging success', async () => {
+  const api = await transport();
+  const stop = await api.hostSftpWorkspaces(() => '{}', () => { throw new Error('invalid snapshot'); });
+  await assert.rejects(api.exchangeSftpWorkspace('ssh-a', 'invalid'), /invalid snapshot/);
+  stop();
+});
+
+test('native close waits for preparation and does not destroy a blocked window', async () => {
+  const { windowApi } = await transport();
+  const stop = await windowApi.onCloseRequest(async () => false);
+  globalThis.windowDestroyed = false;
+  assert.equal(await globalThis.windowCloseTest(), true);
+  assert.equal(globalThis.windowDestroyed, false);
+  stop();
+  let ready;
+  const cleanup = await windowApi.onCloseRequest(() => new Promise((resolve) => { ready = resolve; }));
+  const close = globalThis.windowCloseTest();
+  assert.equal(globalThis.windowDestroyed, false);
+  ready(true); await close;
+  assert.equal(globalThis.windowDestroyed, true);
+  cleanup(); delete globalThis.windowDestroyed;
+});

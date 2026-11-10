@@ -42,6 +42,7 @@ struct Batch {
 pub struct UploadApplication {
     files: Arc<dyn SftpFiles>,
     pub local: Arc<dyn LocalFiles>,
+    opener: Arc<dyn LocalFileOpener>,
     events: Arc<dyn UploadEvents>,
     batches: Mutex<HashMap<String, Batch>>,
     preparation: Arc<Semaphore>,
@@ -54,7 +55,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn terminal(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "cancelled" | "skipped")
 }
-fn summarize(root: &mut Root) {
+fn summarize(root: &mut Root, automatic_conflicts: bool) {
     let r = &mut root.info;
     r.total_files = root.entries.len();
     r.total_bytes = root.entries.iter().map(|e| e.info.total_bytes).sum();
@@ -82,7 +83,7 @@ fn summarize(root: &mut Root) {
     r.conflicts = root
         .entries
         .iter()
-        .filter(|e| e.info.status == "awaitingConfirmation")
+        .filter(|e| !automatic_conflicts && e.info.status == "awaitingConfirmation")
         .count();
     r.speed = root
         .entries
@@ -161,17 +162,34 @@ impl UploadApplication {
     pub fn new(
         files: Arc<dyn SftpFiles>,
         local: Arc<dyn LocalFiles>,
+        opener: Arc<dyn LocalFileOpener>,
         events: Arc<dyn UploadEvents>,
     ) -> Self {
         Self {
             files,
             local,
+            opener,
             events,
             batches: Mutex::default(),
             preparation: Arc::new(Semaphore::new(3)),
             tasks: TaskTracker::new(),
             stopped: AtomicBool::new(false),
         }
+    }
+    pub async fn local_rename(&self, path: &str, name: &str) -> Result<()> {
+        self.local.rename(path, name).await
+    }
+    pub async fn local_remove(&self, path: &str) -> Result<()> {
+        self.local.remove(path).await
+    }
+    pub async fn local_read_text(&self, path: &str) -> Result<String> {
+        self.local.read_text(path).await.map(|(content, _)| content)
+    }
+    pub async fn local_write_text(&self, path: &str, content: &str, expected: &str) -> Result<()> {
+        self.local.write_text(path, content, expected).await
+    }
+    pub fn local_open(&self, path: &str) -> Result<()> {
+        self.opener.open(path)
     }
     fn update(&self, id: &str, action: impl FnOnce(&mut Batch)) {
         let snapshot = {
@@ -183,7 +201,7 @@ impl UploadApplication {
             batch.info.changed_item_id = None;
             action(batch);
             for root in &mut batch.roots {
-                summarize(root);
+                summarize(root, batch.policy.is_some());
             }
             batch.info.roots = batch.roots.iter().map(|r| r.info.clone()).collect();
             batch.info.revision += 1;
@@ -297,13 +315,27 @@ impl UploadApplication {
                 resolution_lock: Arc::default(),
             },
         );
+        let mut workers = Vec::new();
         for index in 0..count {
             let app = self.clone();
             let id = id.clone();
-            self.tasks.spawn(async move {
+            workers.push(self.tasks.spawn(async move {
                 app.run_root(&id, index).await;
-            });
+            }));
         }
+        let app = self.clone();
+        let session_id = info.session_id.clone();
+        self.tasks.spawn(async move {
+            while !app.stopped.load(Ordering::SeqCst) && app.files.is_connected(&session_id).await {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            let _ = app.cancel(&id, None, None);
+            // Workers index their batch while running; remove it only after cancellation settles.
+            for worker in workers {
+                let _ = worker.await;
+            }
+            lock(&app.batches).remove(&id);
+        });
         self.events.emit(&info);
         Ok(info)
     }
@@ -383,9 +415,10 @@ impl UploadApplication {
                 file_name(name)?;
             }
         }
-        let (session, selected) = {
+        let (session, selected, previous_policy) = {
             let mut batches = lock(&self.batches);
             let batch = batches.get_mut(id).ok_or(SshError::SessionClosed)?;
+            let previous_policy = batch.policy;
             if resolution.apply_all {
                 batch.policy = Some(resolution.action);
             }
@@ -407,13 +440,13 @@ impl UploadApplication {
                         })
                 })
                 .collect::<Vec<_>>();
-            (batch.info.session_id.clone(), selected)
+            (batch.info.session_id.clone(), selected, previous_policy)
         };
         let browser = uuid::Uuid::new_v4().to_string();
         let mut renamed = HashMap::new();
         if resolution.action == ConflictAction::Rename {
-            self.files.open(&session, &browser).await?;
             let result = async {
+                self.files.open(&session, &browser).await?;
                 let mut listings = HashMap::new();
                 for (r, i, path) in &selected {
                     let parent = path
@@ -474,6 +507,9 @@ impl UploadApplication {
             }
             .await;
             let _ = self.files.close(&browser).await;
+            if result.is_err() && resolution.apply_all {
+                self.update(id, |batch| batch.policy = previous_policy);
+            }
             result?;
         }
         self.update(id, |batch| {
@@ -557,6 +593,8 @@ impl UploadApplication {
                         file_type: FileType::File,
                         size: Some(file.size),
                         permissions: None,
+                        owner_id: None,
+                        owner_name: None,
                         is_directory: false,
                         modified_at: file.modified_at,
                     }),
@@ -853,31 +891,42 @@ mod tests {
     #[test]
     fn folder_progress_uses_bytes_and_handles_zero_empty_skip_and_failure() {
         let mut r = root(vec![entry("completed", 10, 10), entry("running", 90, 0)]);
-        summarize(&mut r);
+        summarize(&mut r, false);
         assert_eq!(r.info.progress, Some(10.0));
         assert_eq!(r.info.speed, 10.0);
         r.entries[1].info.status = "skipped".into();
-        summarize(&mut r);
+        summarize(&mut r, false);
         assert_eq!(r.info.progress, Some(100.0));
         assert_eq!(r.info.skipped_files, 1);
         let mut r = root(vec![entry("completed", 0, 0), entry("pending", 0, 0)]);
-        summarize(&mut r);
+        summarize(&mut r, false);
         assert_eq!(r.info.progress, Some(50.0));
         r.entries[1].info.status = "failed".into();
-        summarize(&mut r);
+        summarize(&mut r, false);
         assert_eq!(r.info.status, "failed");
         assert_eq!(r.info.failed_files, 1);
         let mut r = root(vec![]);
         r.phase = "scanning".into();
-        summarize(&mut r);
+        summarize(&mut r, false);
         assert_eq!(r.info.progress, None);
         r.phase.clear();
-        summarize(&mut r);
+        summarize(&mut r, false);
         assert_eq!(r.info.progress, Some(100.0));
         r.info.error = Some("scan failed".into());
-        summarize(&mut r);
+        summarize(&mut r, false);
         assert_eq!(r.info.status, "failed");
         assert_eq!(r.info.progress, None);
+    }
+    #[test]
+    fn batch_policy_does_not_publish_late_conflicts_as_waiting_for_confirmation() {
+        let mut r = root(vec![entry("awaitingConfirmation", 10, 0)]);
+        summarize(&mut r, false);
+        assert_eq!(r.info.conflicts, 1);
+        assert_eq!(r.info.status, "awaitingConfirmation");
+        summarize(&mut r, true);
+        assert_eq!(r.info.conflicts, 0);
+        assert_eq!(r.info.status, "running");
+        assert_eq!(r.entries[0].info.status, "awaitingConfirmation");
     }
     #[test]
     fn conflict_preparation_never_revives_a_cancelled_child() {
@@ -891,6 +940,8 @@ mod tests {
                 file_type: FileType::File,
                 size: Some(10),
                 permissions: None,
+                owner_id: None,
+                owner_name: None,
                 modified_at: None,
                 is_directory: false,
             }],

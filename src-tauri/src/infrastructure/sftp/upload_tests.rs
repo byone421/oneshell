@@ -19,12 +19,19 @@ impl UploadEvents for BatchEvents {
         }
     }
 }
+struct TestOpener;
+impl LocalFileOpener for TestOpener {
+    fn open(&self, _: &str) -> crate::domain::ssh::Result<()> {
+        Ok(())
+    }
+}
 fn application(fixture: &Fixture, home: &Path) -> Arc<UploadApplication> {
     Arc::new(UploadApplication::new(
         Arc::new(fixture.manager.clone()),
         Arc::new(NativeLocalFiles {
             home: home.to_owned(),
         }),
+        Arc::new(TestOpener),
         Arc::new(BatchEvents),
     ))
 }

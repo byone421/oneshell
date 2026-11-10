@@ -4,6 +4,8 @@ import { createSshUseCases } from '@/application/use-cases/ssh';
 import { errorMessage, isDesktop, sshGateway } from '@/infrastructure/api/ssh-api';
 import { useConnectionHistoryStore } from './connection-history-store';
 import { useTerminalStore } from './terminal-store';
+import { useTransferStore } from './transfer-store';
+import { useUploadStore } from './upload-store';
 
 export const statusLabels: Record<SshConnectionStatus, string> = {
   connecting: '连接中', verifyingHost: '等待指纹确认', authenticating: '认证中', connected: '已连接', disconnected: '已断开', failed: '连接失败'
@@ -25,15 +27,19 @@ interface SshState {
 }
 export const useSshStore = create<SshState>((set, get) => ({
   sessions: {}, error: null, ready: false,
-  accept: (session) => set((s) => {
-    const current = s.sessions[session.sessionId];
-    if (current && session.revision <= current.revision) return s;
-    if (current && !activeSession(current) && activeSession(session)) return s;
-    const sessions = { ...s.sessions, [session.sessionId]: session };
+  accept: (session) => {
+    const current = get().sessions[session.sessionId];
+    if (current && session.revision <= current.revision) return;
+    if (current && !activeSession(current) && activeSession(session)) return;
+    if (!activeSession(session)) {
+      useTransferStore.getState().clearSession(session.sessionId);
+      useUploadStore.getState().clearSession(session.sessionId);
+    }
+    const sessions = { ...get().sessions, [session.sessionId]: session };
     const closed = Object.values(sessions).filter((item) => !activeSession(item)).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     for (const old of closed.slice(100)) delete sessions[old.sessionId];
-    return { sessions };
-  }),
+    set({ sessions });
+  },
   initialize: async () => {
     if (!isDesktop()) return () => {};
     const stop = await useCases.subscribe(get().accept);

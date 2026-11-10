@@ -1,5 +1,5 @@
 use crate::{
-    application::use_cases::sftp::SftpApplication,
+    application::use_cases::sftp::{ExternalEditInfo, SftpApplication},
     domain::{sftp::*, ssh::Result},
 };
 use tauri::State;
@@ -33,12 +33,79 @@ pub async fn sftp_stat(
     app.stat(&browser_id, &path).await
 }
 #[tauri::command]
+pub async fn sftp_edit_read(
+    app: State<'_, SftpApplication>,
+    browser_id: String,
+    path: String,
+) -> Result<EditableFile> {
+    app.edit_read(&browser_id, &path).await
+}
+#[tauri::command]
+pub async fn sftp_edit_save(
+    app: State<'_, SftpApplication>,
+    browser_id: String,
+    path: String,
+    content: String,
+    expected_fingerprint: String,
+    overwrite: bool,
+) -> Result<String> {
+    app.edit_save(
+        &browser_id,
+        &path,
+        content,
+        &expected_fingerprint,
+        overwrite,
+    )
+    .await
+}
+#[tauri::command]
+pub async fn sftp_edit_external_open(
+    app: State<'_, SftpApplication>,
+    browser_id: String,
+    path: String,
+) -> Result<ExternalEditInfo> {
+    app.external_edit_open(&browser_id, &path).await
+}
+#[tauri::command]
+pub async fn sftp_edit_external_save(
+    app: State<'_, SftpApplication>,
+    edit_id: String,
+    overwrite: bool,
+) -> Result<String> {
+    app.external_edit_save(&edit_id, overwrite).await
+}
+#[tauri::command]
+pub async fn sftp_edit_external_reload(
+    app: State<'_, SftpApplication>,
+    edit_id: String,
+) -> Result<ExternalEditInfo> {
+    app.external_edit_reload(&edit_id).await
+}
+#[tauri::command]
+pub async fn sftp_edit_external_discard(
+    app: State<'_, SftpApplication>,
+    edit_id: String,
+) -> Result<()> {
+    app.external_edit_discard(&edit_id).await
+}
+#[tauri::command]
 pub async fn sftp_mkdir(
     app: State<'_, SftpApplication>,
     browser_id: String,
     path: String,
 ) -> Result<()> {
     app.mkdir(&browser_id, &path).await
+}
+#[tauri::command]
+pub async fn sftp_change_permissions(
+    app: State<'_, SftpApplication>,
+    browser_id: String,
+    path: String,
+    permissions: u32,
+    recursive: bool,
+) -> Result<()> {
+    app.change_permissions(&browser_id, &path, permissions, recursive)
+        .await
 }
 #[tauri::command]
 pub async fn sftp_remove(

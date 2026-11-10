@@ -1,5 +1,8 @@
 import type { RemoteFile } from '@/domain/entities/sftp';
 
+export const formatModified = (time: number | null | undefined) => time == null ? '—' : new Date(time * 1000).toLocaleString();
+export const formatFileType = (kind: string) => ({ file: '文件', directory: '文件夹', symlink: '符号链接', special: '特殊文件', unknown: '特殊 / 未知' })[kind] ?? '未知';
+
 export function formatBytes(bytes: number | null) {
   if (bytes === null) return '—';
   if (bytes < 1024) return `${bytes} B`;

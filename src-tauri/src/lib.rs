@@ -3,7 +3,6 @@ mod domain;
 mod error;
 mod infrastructure;
 mod interfaces;
-mod models;
 mod state;
 
 pub fn run() {
@@ -21,6 +20,7 @@ pub fn run() {
     context.set_default_window_icon(Some(tauri::include_image!("icons/128x128@2x.png")));
 
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .manage(state::AppState {
             app_name: "OneShell",
         })
@@ -47,7 +47,9 @@ pub fn run() {
             );
             let sftp_files = Arc::new(infrastructure::sftp::SftpManager::new(
                 sessions.clone(),
-                db,
+                Arc::new(infrastructure::sftp::SessionTransferHistory::new(
+                    sessions.clone(),
+                )),
                 Arc::new(infrastructure::sftp::TauriTransferEvents(
                     app.handle().clone(),
                 )),
@@ -58,15 +60,27 @@ pub fn run() {
                     Arc::new(infrastructure::local_files::NativeLocalFiles {
                         home: app.path().home_dir()?,
                     }),
+                    Arc::new(infrastructure::editors::TauriFileOpener(
+                        app.handle().clone(),
+                    )),
                     Arc::new(infrastructure::local_files::TauriUploadEvents(
                         app.handle().clone(),
                     )),
                 ),
             ));
-            app.manage(SftpApplication {
-                files: sftp_files,
-                picker: Arc::new(infrastructure::sftp::NativeFilePicker),
-            });
+            let edit_dir = app.path().app_cache_dir()?.join("remote-edits");
+            if edit_dir.exists() {
+                std::fs::remove_dir_all(&edit_dir)?;
+            }
+            std::fs::create_dir_all(&edit_dir)?;
+            app.manage(SftpApplication::new(
+                sftp_files,
+                Arc::new(infrastructure::sftp::NativeFilePicker),
+                edit_dir,
+                Arc::new(infrastructure::editors::TauriFileOpener(
+                    app.handle().clone(),
+                )),
+            ));
             app.manage(TerminalApplication {
                 terminals: Arc::new(infrastructure::ssh::terminal::TerminalManager::new(
                     sessions.clone(),
@@ -82,11 +96,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            interfaces::commands::health::app_health,
             interfaces::commands::server_groups::group_list,
             interfaces::commands::server_groups::group_create,
             interfaces::commands::server_groups::group_update,
             interfaces::commands::server_groups::group_delete,
+            interfaces::commands::server_groups::group_reorder,
             interfaces::commands::monitor::monitor_start,
             interfaces::commands::monitor::monitor_stop,
             interfaces::commands::ssh::server_list,
@@ -108,7 +122,14 @@ pub fn run() {
             interfaces::commands::sftp::sftp_close,
             interfaces::commands::sftp::sftp_list,
             interfaces::commands::sftp::sftp_stat,
+            interfaces::commands::sftp::sftp_edit_read,
+            interfaces::commands::sftp::sftp_edit_save,
+            interfaces::commands::sftp::sftp_edit_external_open,
+            interfaces::commands::sftp::sftp_edit_external_save,
+            interfaces::commands::sftp::sftp_edit_external_reload,
+            interfaces::commands::sftp::sftp_edit_external_discard,
             interfaces::commands::sftp::sftp_mkdir,
+            interfaces::commands::sftp::sftp_change_permissions,
             interfaces::commands::sftp::sftp_remove,
             interfaces::commands::sftp::sftp_rename,
             interfaces::commands::sftp::sftp_pick_file,
@@ -117,6 +138,11 @@ pub fn run() {
             interfaces::commands::sftp::transfer_cancel,
             interfaces::commands::sftp::transfer_list,
             interfaces::commands::upload::local_list,
+            interfaces::commands::upload::local_rename,
+            interfaces::commands::upload::local_remove,
+            interfaces::commands::upload::local_read_text,
+            interfaces::commands::upload::local_write_text,
+            interfaces::commands::upload::local_open,
             interfaces::commands::upload::upload_create,
             interfaces::commands::upload::upload_list,
             interfaces::commands::upload::upload_items,

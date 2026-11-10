@@ -13,6 +13,38 @@ pub async fn local_list(
     app.local.list(path.as_deref()).await
 }
 #[tauri::command]
+pub async fn local_rename(
+    app: State<'_, Arc<UploadApplication>>,
+    path: String,
+    name: String,
+) -> Result<()> {
+    app.local_rename(&path, &name).await
+}
+#[tauri::command]
+pub async fn local_remove(app: State<'_, Arc<UploadApplication>>, path: String) -> Result<()> {
+    app.local_remove(&path).await
+}
+#[tauri::command]
+pub async fn local_read_text(
+    app: State<'_, Arc<UploadApplication>>,
+    path: String,
+) -> Result<String> {
+    app.local_read_text(&path).await
+}
+#[tauri::command]
+pub async fn local_write_text(
+    app: State<'_, Arc<UploadApplication>>,
+    path: String,
+    content: String,
+    expected: String,
+) -> Result<()> {
+    app.local_write_text(&path, &content, &expected).await
+}
+#[tauri::command]
+pub fn local_open(app: State<'_, Arc<UploadApplication>>, path: String) -> Result<()> {
+    app.local_open(&path)
+}
+#[tauri::command]
 pub async fn upload_create(
     app: State<'_, Arc<UploadApplication>>,
     request: UploadRequest,

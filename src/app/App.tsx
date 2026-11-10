@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, History, House, Monitor, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Monitor, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import type { ServerFormValues } from '@/application/dto/server-form';
 import { useServerStore } from '@/presentation/stores/server-store';
-import { checkAppHealth } from '@/application/use-cases/app-health';
 import { ConnectionHistoryView } from '@/presentation/components/ConnectionHistoryView';
 import { HomeView } from '@/presentation/components/HomeView';
 import { HostKeyDialog } from '@/presentation/components/ConnectionPanel';
@@ -20,6 +19,10 @@ import { ServerDialog } from '@/presentation/components/ServerDialog';
 import { GroupSettings } from '@/presentation/components/GroupSettings';
 import { activeSession, useSshStore } from '@/presentation/stores/ssh-store';
 import { isDesktop, errorMessage } from '@/infrastructure/api/ssh-api';
+import { hostSftpWorkspaces, openSftpWindow } from '@/infrastructure/api/window-api';
+import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-settings-store';
+import { listen } from '@tauri-apps/api/event';
+import { snapshotSftpWorkspace, restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import appIcon from '@/assets/app-icon.png';
 
 type ActiveView = 'home' | 'servers' | 'history' | 'settings';
@@ -36,9 +39,12 @@ function App() {
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+  const [draggedGroup, setDraggedGroup] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
+  const [reordering, setReordering] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light');
   const searchRef = useRef<HTMLInputElement>(null);
-  const { servers, groups, selectedId, select, add, update, remove, load, error } = useServerStore();
+  const { servers, groups, selectedId, select, add, update, remove, load, error, reorderGroups } = useServerStore();
   const [sshError, setSshError] = useState<string | null>(null);
   const reportWindowError = useCallback((error: unknown) => setSshError(errorMessage(error)), []);
   useEffect(() => {
@@ -62,6 +68,26 @@ function App() {
     void useSshStore.getState().initialize().then((cleanup) => { if (disposed) cleanup(); else stop = cleanup; }).catch((e: unknown) => setSshError(errorMessage(e)));
     return () => { disposed = true; stop?.(); };
   }, [load]);
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let stop: (() => void) | undefined;
+    void listen<{ sessionId: string; position: 'right' | 'bottom' }>('sftp://dock', ({ payload }) => {
+      useSftpSettings.getState().setPosition(payload.position);
+      const tab = useTerminalStore.getState().tabs.find((item) => item.sessionId === payload.sessionId);
+      if (tab) useTerminalStore.getState().select(tab.id);
+      setActiveView('servers'); setRightPanel('sftp');
+    }).then((unlisten) => { stop = unlisten; }).catch(reportWindowError);
+    return () => stop?.();
+  }, [reportWindowError]);
+  useEffect(() => {
+    if (!isDesktop()) return;
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    void hostSftpWorkspaces(snapshotSftpWorkspace, restoreSftpWorkspace).then((cleanup) => {
+      if (disposed) cleanup(); else stop = cleanup;
+    }).catch(reportWindowError);
+    return () => { disposed = true; stop?.(); };
+  }, [reportWindowError]);
   const filtered = useMemo(() => servers.filter((server) => `${server.name} ${server.host} ${server.username}`.toLowerCase().includes(search.toLowerCase())), [servers, search]);
   const selected = servers.find((server) => server.id === selectedId) ?? null;
   const { tabs, activeId, select: selectTab, remove: closeTab, next: nextTab, open: openTerminal } = useTerminalStore();
@@ -72,6 +98,12 @@ function App() {
   const togglePanel = (panel: 'sftp' | 'monitor') => {
     if (!connected) return;
     setActiveView('servers');
+    if (panel === 'sftp' && useSftpSettings.getState().position === 'window' && activeSessionId) {
+      if (!useTransferStore.getState().downloads.length) {
+        void openSftpWindow(activeSessionId, activeServerName).then(() => setRightPanel(null)).catch(reportWindowError);
+        return;
+      }
+    }
     setRightPanel((current) => activeView === 'servers' && current === panel ? null : panel);
   };
   const newTerminal = () => {
@@ -99,8 +131,23 @@ function App() {
   const save = async (values: ServerFormValues) => { await (editing ? update(editing.id, values) : add(values)); setShowForm(false); };
   const toggleFavorite = (id: string) => setFavorites((current) => current.includes(id) ? current.filter((favorite) => favorite !== id) : [...current, id]);
   const toggleGroup = (id: string) => setCollapsedGroups((current) => current.includes(id) ? current.filter((group) => group !== id) : [...current, id]);
+  const moveGroup = async (id: string, targetId: string, after: boolean) => {
+    if (reordering || id === targetId) return;
+    const ids = groups.map((group) => group.id).filter((groupId) => groupId !== id);
+    const target = ids.indexOf(targetId);
+    if (target < 0) return;
+    ids.splice(target + Number(after), 0, id);
+    if (ids.every((groupId, index) => groupId === groups[index].id)) return;
+    setReordering(true); setSshError(null);
+    try { await reorderGroups(ids); }
+    catch (e) { setSshError(errorMessage(e)); }
+    finally { setReordering(false); }
+  };
 
-  return <div className="app-shell" data-theme={theme} onKeyDownCapture={(event) => {
+  return <div className="app-shell" data-theme={theme} onContextMenuCapture={(event) => {
+    const target = event.target;
+    if (!(target instanceof Element) || !target.closest('input, textarea, select, [contenteditable="true"]')) event.preventDefault();
+  }} onKeyDownCapture={(event) => {
     const target = event.target instanceof Element ? event.target : null;
     const editingField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]')) && !target?.closest('.xterm');
     const action = terminalShortcut(event.nativeEvent, editingField || showForm || Boolean(target?.closest('[role="dialog"]')));
@@ -114,9 +161,7 @@ function App() {
   }}>
     <header className="topbar" data-tauri-drag-region>
       <div className="brand"><img className="brand-mark" src={appIcon} alt="" width={21} height={21} /><span>OneShell</span></div>
-      <span className="topbar-divider" />
-      <div className="workspace-title">个人工作区</div>
-      <button className="global-search" onClick={focusServerSearch}><Search size={14} /><span>搜索服务器</span></button>
+      <div className="topbar-spacer" />
       <button className="icon-button theme-toggle" title={`切换为${theme === 'dark' ? '浅色' : '暗色'}主题`} aria-label={`切换为${theme === 'dark' ? '浅色' : '暗色'}主题`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
       <button className="icon-button top-settings" title="设置" aria-label="设置" onClick={() => setActiveView('settings')}><Settings size={16} /></button>
       <WindowControls onError={reportWindowError} />
@@ -139,7 +184,10 @@ function App() {
             const groupServers = filtered.filter((server) => server.groupId === group.id);
             const isCollapsed = collapsedGroups.includes(group.id ?? 'ungrouped');
             return <div className="group" key={group.id ?? 'ungrouped'}>
-              <button className="group-heading" onClick={() => toggleGroup(group.id ?? 'ungrouped')} aria-expanded={!isCollapsed}><ChevronDown size={14} className={isCollapsed ? 'rotated' : ''} /><span className="group-color-dot" style={{ backgroundColor: group.color }} aria-hidden="true" /><span>{group.name}</span><span className="group-count">{groupServers.length}</span></button>
+              <div className={`group-heading-row ${dropTarget?.id === group.id ? (dropTarget.after ? 'drop-after' : 'drop-before') : ''}`} onDragOver={(event) => { if (!group.id || !draggedGroup || draggedGroup === group.id || reordering) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const rect = event.currentTarget.getBoundingClientRect(); setDropTarget({ id: group.id, after: event.clientY >= rect.top + rect.height / 2 }); }} onDragLeave={() => setDropTarget(null)} onDrop={(event) => { event.preventDefault(); if (draggedGroup && group.id && dropTarget?.id === group.id) void moveGroup(draggedGroup, group.id, dropTarget.after); setDraggedGroup(null); setDropTarget(null); }}>
+                <button className="group-heading" onClick={() => toggleGroup(group.id ?? 'ungrouped')} aria-expanded={!isCollapsed}><ChevronDown size={14} className={isCollapsed ? 'rotated' : ''} /><span className="group-color-dot" style={{ backgroundColor: group.color }} aria-hidden="true" /><span>{group.name}</span><span className="group-count">{groupServers.length}</span></button>
+                {group.id && <button className="group-drag-handle" draggable={!reordering} disabled={reordering} title="拖动排序，或使用上下方向键" aria-label={`调整分组 ${group.name} 顺序`} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', group.id!); setDraggedGroup(group.id); }} onDragEnd={() => { setDraggedGroup(null); setDropTarget(null); }} onKeyDown={(event) => { if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return; event.preventDefault(); const index = groups.findIndex((item) => item.id === group.id); const target = groups[index + (event.key === 'ArrowUp' ? -1 : 1)]; if (target) void moveGroup(group.id!, target.id, event.key === 'ArrowDown'); }}><GripVertical size={14} /></button>}
+              </div>
               {!isCollapsed && groupServers.map((server) => <ServerRow key={server.id} server={server} selected={selectedId === server.id} favorite={favorites.includes(server.id)} onSelect={() => chooseServer(server.id)} onEdit={() => openEdit(server)} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}
             </div>;
           })}</section>
@@ -155,7 +203,7 @@ function App() {
       <main className="workspace">
         <div className="tabbar">
           <button className={`connection-tab home-tab ${activeView === 'home' ? 'active' : ''}`} onClick={() => setActiveView('home')}><House size={14} />概览</button>
-          <button className={`connection-tab ${activeView === 'servers' && activeId === null ? 'active' : ''}`} onClick={() => { selectTab(null); setActiveView('servers'); }}>服务器</button>
+          {selectedId !== null && <button className={`connection-tab ${activeView === 'servers' && activeId === null ? 'active' : ''}`} onClick={() => { selectTab(null); setActiveView('servers'); }}>服务器</button>}
           <div className="terminal-tabs" role="tablist" aria-label="终端标签">{tabs.map((tab) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id}>
             <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); setActiveView('servers'); }}><Terminal size={14} /><span>{tab.title}</span></button>
             <button title="只关闭此终端" aria-label={`关闭终端 ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
@@ -166,12 +214,12 @@ function App() {
           <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={connected ? '服务器监控' : '请先连接服务器'} aria-label="监控" aria-pressed={rightPanel === 'monitor'} disabled={!connected} onClick={() => togglePanel('monitor')}><Monitor size={14} /><span>监控</span></button>
         </div>
 
-        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} servers={servers} onEditServer={openEdit} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} />}</div>
-        <footer className="statusbar"><span><span className="status-dot" />就绪</span><span>{selected ? `${selected.username}@${selected.host}` : '尚未连接服务器'}</span><span className="status-spacer" /><span>OneShell 0.1.0</span></footer>
+        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} />}</div>
+        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : '尚未连接服务器'}</span><span className="status-spacer" /><span>OneShell 0.1.0</span></footer>
       </main>
 
     </div>
-    <HostKeyDialog />{showForm && <ServerDialog initial={editing ? { name: editing.name, host: editing.host, port: editing.port, username: editing.username, authType: editing.authType, groupId: editing.groupId, remark: editing.remark ?? '', privateKeyPath: editing.privateKeyPath, sftpLocalPath: editing.sftpLocalPath, sftpRemotePath: editing.sftpRemotePath } : emptyForm} editing={Boolean(editing)} onClose={() => setShowForm(false)} onSave={save} onDelete={editing ? () => { remove(editing.id); setShowForm(false); } : undefined} />}
+    <HostKeyDialog />{showForm && <ServerDialog initial={editing ? { name: editing.name, host: editing.host, port: editing.port, username: editing.username, authType: editing.authType, groupId: editing.groupId, remark: editing.remark ?? '', privateKeyPath: editing.privateKeyPath, sftpLocalPath: editing.sftpLocalPath ?? '', sftpRemotePath: editing.sftpRemotePath ?? '' } : emptyForm} editing={Boolean(editing)} onClose={() => setShowForm(false)} onSave={save} onDelete={editing ? () => { remove(editing.id); setShowForm(false); } : undefined} />}
   </div>;
 }
 
@@ -184,16 +232,12 @@ function ServerRow({ server, selected, favorite, onSelect, onEdit, onToggleFavor
   return <div className={`server-row ${selected ? 'selected' : ''}`}><button className="server-select" onClick={onSelect}><span className={`status-dot ${connected ? 'connected' : connecting ? 'connecting' : ''}`} /><span className="server-copy"><strong>{server.name}</strong><small>{server.username}@{server.host}</small></span></button><div className="server-actions"><button className={`row-action favorite-action ${favorite ? 'is-favorite' : ''}`} title={favorite ? '取消收藏' : '收藏服务器'} aria-label={favorite ? '取消收藏' : '收藏服务器'} onClick={onToggleFavorite}><Star size={13} fill={favorite ? 'currentColor' : 'none'} /></button><button className="row-action" title="编辑服务器" aria-label="编辑服务器" onClick={onEdit}><MoreHorizontal size={15} /></button><button className="row-action delete-action" title="删除服务器" aria-label="删除服务器" onClick={onDelete}><X size={14} /></button></div></div>;
 }
 
-function SettingsView({ theme, onThemeChange, servers, onEditServer }: { theme: Theme; onThemeChange: (theme: Theme) => void; servers: Server[]; onEditServer: (server: Server) => void }) {
-  const [health, setHealth] = useState<string>('尚未检查');
-  const [serverId, setServerId] = useState(servers[0]?.id ?? '');
-  const server = servers.find((item) => item.id === serverId) ?? servers[0];
-  const check = async () => { try { const result = await checkAppHealth(); setHealth(`${result.appName} ${result.version}`); } catch { setHealth('IPC 暂不可用'); } };
+function SettingsView({ theme, onThemeChange }: { theme: Theme; onThemeChange: (theme: Theme) => void }) {
+  const { position, setPosition } = useSftpSettings();
   return <div className="settings-view">
     <div className="settings-header"><span className="eyebrow">应用</span><h1>设置</h1><p>管理 OneShell 工作区。</p></div>
-    <div className="settings-section"><div><h3>后端状态</h3><p>检查桌面端通信状态。</p></div><div className="health-control"><span className="health-status"><span className="status-dot" />{health}</span><button className="secondary-button" onClick={check}>运行检查</button></div></div>
     <div className="settings-section"><div><h3>外观</h3><p>选择工作区主题。</p></div><div className="theme-switch" role="group" aria-label="外观主题"><button className={theme === 'light' ? 'selected' : ''} aria-pressed={theme === 'light'} onClick={() => onThemeChange('light')}><Sun size={14} /><span>浅色</span></button><button className={theme === 'dark' ? 'selected' : ''} aria-pressed={theme === 'dark'} onClick={() => onThemeChange('dark')}><Moon size={14} /><span>暗色</span></button></div></div>
-    <div className="settings-section"><div><h3>服务器 SFTP 目录</h3><p>为每台服务器设置本地和远程初始目录。</p></div><div className="health-control sftp-settings-control"><select aria-label="SFTP 目录设置服务器" value={server?.id ?? ''} onChange={(event) => setServerId(event.target.value)} disabled={!servers.length}>{servers.length ? servers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>) : <option value="">暂无服务器</option>}</select><button className="secondary-button" disabled={!server} onClick={() => server && onEditServer(server)}>设置目录</button></div></div>
+    <div className="settings-section"><div><h3>SFTP 默认打开位置</h3><p>选择文件管理打开在右侧、下方或独立窗口。</p></div><div className="sftp-settings-control"><select aria-label="SFTP 默认打开位置" value={position} onChange={(event) => setPosition(event.target.value as SftpPosition)}><option value="right">右侧</option><option value="bottom">下方</option><option value="window">新窗口</option></select></div></div>
     <GroupSettings />
   </div>;
 }

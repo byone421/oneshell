@@ -38,6 +38,23 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
     assert.equal(await dock.count(), 0, 'keyboard shortcuts use the same toggle');
     await open(); await expectPath('/home/a');
     assert.match(await dock.locator('.panel-heading').innerText(), /文件 · 服务器 A/);
+    const localFile = page.getByRole('option', { name: 'plain.txt', exact: true });
+    await localFile.click({ button: 'right' });
+    for (const item of ['上传', '内置编辑', '系统编辑', '重命名', '删除', '在文件管理器打开']) await page.getByRole('menuitem', { name: item, exact: true }).waitFor();
+    await page.getByRole('menuitem', { name: '在文件管理器打开', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.sftpFixture.calls.filter((c) => c.method === 'localOpen').at(-1)?.path), '/local');
+    await page.getByRole('option', { name: '项目 文件', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '在文件管理器打开', exact: true }).click();
+    assert.equal(await page.evaluate(() => window.sftpFixture.calls.filter((c) => c.method === 'localOpen').at(-1)?.path), '/local/项目 文件');
+    await localFile.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '内置编辑', exact: true }).click();
+    await page.getByRole('dialog', { name: /编辑 · plain.txt/ }).waitFor();
+    assert.match(await page.locator('.sftp-editor .dialog-footer').innerText(), /2,097,152 字节/);
+    await page.getByRole('dialog', { name: /编辑 · plain.txt/ }).getByRole('button', { name: '取消', exact: true }).click();
+    await page.getByRole('option', { name: 'large.txt', exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '内置编辑', exact: true }).click();
+    await page.getByRole('alert').filter({ hasText: '2 MiB' }).waitFor();
+    await page.getByRole('alert').getByRole('button', { name: '关闭', exact: true }).click();
     assert.equal(await page.getByRole('combobox', { name: 'SFTP SSH 会话' }).count(), 0);
     assert.equal(Math.round((await dock.boundingBox()).width), 480);
     await navigate('/home/a/目录 文件');
@@ -110,14 +127,18 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
 
     // Both dock edges resize without reopening the SFTP browser.
     const grip = page.getByRole('separator', { name: '调整文件面板大小' });
-    const drag = async (dx, dy) => {
-      const box = await grip.boundingBox();
+    const drag = async (dx, dy, handle = grip) => {
+      const box = await handle.boundingBox();
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy, { steps: 5 }); await page.mouse.up();
     };
     const bottomBefore = await dock.boundingBox();
     await drag(0, -80);
     assert.ok((await dock.boundingBox()).height > bottomBefore.height + 60);
+    await drag(0, 2000);
+    assert.ok(Math.abs((await dock.boundingBox()).height - 8) < 1, 'bottom panel collapses to its drag edge');
+    await drag(0, -180);
+    assert.ok((await dock.boundingBox()).height > 170, 'bottom panel can be dragged open again');
     await grip.press('Home');
     await page.getByRole('button', { name: '右侧', exact: true }).click();
     const rightBefore = await dock.boundingBox();
@@ -125,7 +146,21 @@ export async function checkSftpWorkspace(browser, baseUrl = 'http://127.0.0.1:14
     assert.ok((await dock.boundingBox()).width > rightBefore.width + 80);
     await page.waitForFunction((cols) => window.sftpFixture.calls.filter((c) => c.method === 'resize' && c.sessionId === 'session-a').at(-1)?.size.cols < cols, rightSize.cols);
     assert.equal(await opens(), beforePosition);
+    await drag(2000, 0);
+    assert.ok(Math.abs((await dock.boundingBox()).width - 8) < 1, 'right panel collapses to its drag edge');
+    await drag(-240, 0);
+    assert.ok((await dock.boundingBox()).width > 230, 'right panel can be dragged open again');
     await grip.press('Home');
+    const browserGrip = page.getByRole('separator', { name: '调整本地和远程文件区域宽度' });
+    await drag(-2000, 0, browserGrip);
+    assert.ok((await dock.locator('.local-browser').boundingBox()).width <= 9, 'local area can collapse');
+    await drag(180, 0, browserGrip);
+    assert.ok((await dock.locator('.local-browser').boundingBox()).width > 170, 'local area can be dragged open again');
+    await drag(2000, 0, browserGrip);
+    assert.ok((await dock.locator('.sftp-browser').boundingBox()).width <= 9, 'remote area can collapse');
+    await drag(-180, 0, browserGrip);
+    assert.ok((await dock.locator('.sftp-browser').boundingBox()).width > 170, 'remote area can be dragged open again');
+    await browserGrip.press('Home');
     await page.getByRole('button', { name: '下方', exact: true }).click();
 
     await page.reload(); await open(); await expectPath('/home/a');

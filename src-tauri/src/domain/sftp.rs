@@ -1,6 +1,7 @@
 use super::ssh::{Result, SshError};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -20,6 +21,9 @@ pub struct RemoteFile {
     pub size: Option<u64>,
     pub permissions: Option<u32>,
     pub modified_at: Option<u64>,
+    #[serde(skip)]
+    pub owner_id: Option<u32>,
+    pub owner_name: Option<String>,
     pub is_directory: bool,
 }
 #[derive(Clone, Debug, Serialize)]
@@ -79,6 +83,25 @@ pub struct TransferRequest {
 pub struct TransferInspection {
     pub source: RemoteFile,
     pub target: Option<RemoteFile>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum EditableFile {
+    Text {
+        content: String,
+        fingerprint: String,
+    },
+    TooLarge {
+        size: u64,
+    },
+    Binary {
+        fingerprint: String,
+    },
+}
+
+pub trait ExternalFileOpener: Send + Sync {
+    fn open(&self, path: &Path) -> Result<()>;
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
@@ -143,7 +166,38 @@ pub trait SftpFiles: Send + Sync {
     async fn close(&self, browser: &str) -> Result<()>;
     async fn list(&self, browser: &str, path: &str) -> Result<DirectoryListing>;
     async fn stat(&self, browser: &str, path: &str) -> Result<RemoteFile>;
+    async fn read_file(&self, browser: &str, path: &str) -> Result<Vec<u8>>;
+    async fn write_file(
+        &self,
+        browser: &str,
+        path: &str,
+        content: Vec<u8>,
+        expected: &str,
+        overwrite: bool,
+    ) -> Result<String>;
+    async fn stage_external_file(
+        &self,
+        browser: &str,
+        path: &str,
+        local_path: &Path,
+    ) -> Result<String>;
+    async fn write_file_from_local(
+        &self,
+        browser: &str,
+        path: &str,
+        local_path: &Path,
+        expected: &str,
+        expected_local: &str,
+        overwrite: bool,
+    ) -> Result<String>;
     async fn mkdir(&self, browser: &str, path: &str) -> Result<()>;
+    async fn change_permissions(
+        &self,
+        browser: &str,
+        path: &str,
+        permissions: u32,
+        recursive: bool,
+    ) -> Result<()>;
     async fn remove(&self, browser: &str, path: &str) -> Result<()>;
     async fn rename(&self, browser: &str, from: &str, to: &str) -> Result<()>;
     async fn transfer(&self, request: TransferRequest) -> Result<Transfer>;

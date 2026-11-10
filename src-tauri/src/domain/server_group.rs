@@ -50,6 +50,7 @@ pub trait ServerGroupRepository: Send + Sync {
     async fn list_groups(&self) -> Result<Vec<ServerGroup>>;
     async fn create_group(&self, input: GroupInput) -> Result<ServerGroup>;
     async fn update_group(&self, id: &str, input: GroupInput) -> Result<ServerGroup>;
+    async fn reorder_groups(&self, ids: Vec<String>) -> Result<Vec<ServerGroup>>;
     /// Delete the group and move its servers to ungrouped atomically; preserve credentials.
     async fn delete_group(&self, id: &str) -> Result<()>;
 }

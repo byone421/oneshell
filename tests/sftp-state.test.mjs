@@ -32,7 +32,7 @@ test('download conflicts retain original requests, continue past failures and re
 
 test('local refresh preserves selection and cannot supersede navigation or apply stale directory replies', async () => {
   const { uploads, useLocalStore } = await store('src/presentation/stores/upload-store.ts');
-  const listing = (path) => ({ path, parent: '/', roots: ['/'], files: [{ path: `${path}/file`, name: 'file', kind: 'file', size: 1 }] });
+  const listing = (path) => ({ path, parent: '/', files: [{ path: `${path}/file`, name: 'file', kind: 'file', size: 1 }] });
   uploads.localList = async (path) => listing(path);
   await useLocalStore.getState().load('/a');
   useLocalStore.getState().select(['/a/file', '/a/removed'], '/a/file');
@@ -55,7 +55,7 @@ test('local refresh preserves selection and cannot supersede navigation or apply
 
 test('local initial directories follow server settings without resetting navigation on reopen or applying stale replies', async () => {
   const { uploads, useLocalStore } = await store('src/presentation/stores/upload-store.ts');
-  const listing = (path) => ({ path: path ?? '/default', files: [], roots: ['/'], parent: '/' });
+  const listing = (path) => ({ path: path ?? '/default', files: [], parent: '/' });
   const calls = [];
   uploads.localList = async (path) => { calls.push(path); return listing(path); };
   uploads.openLocalDirectory = uploads.localList;

@@ -44,7 +44,10 @@ const messages: Record<string, string> = {
   hostKeyMismatch: '安全警告：主机密钥已变化，已阻止连接。请通过可信渠道核实服务器身份。',
   credentialMissing: '系统凭据不存在，请编辑服务器并保存凭据', credentialUnavailable: '系统凭据库不可用，未保存明文凭据',
   credentialCleanupPending: '系统凭据清理失败；已保留清理记录，请再次保存或删除服务器以重试',
-  databaseError: '本地数据库操作失败', internalError: '内部任务失败'
+  databaseError: '本地数据库操作失败', internalError: '内部任务失败',
+  fileChanged: '远程文件已被修改，请先处理冲突。', editFileTooLarge: '文件超过内置编辑器的 2 MiB 限制。',
+  editTargetUnavailable: '远程文件已删除或不再是普通文件，已阻止保存。', externalCopyChanged: '外部编辑副本在保存期间发生变化，请重试。',
+  systemEditorError: '无法使用系统默认应用打开文件。'
 };
 export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;

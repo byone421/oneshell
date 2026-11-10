@@ -12,7 +12,8 @@ export const uploadStatusText: Record<UploadStatus, string> = { scanning: '扫�
 export function UploadQueue({ servers }: { servers: Server[] }) {
   const batches = useUploadStore((s) => s.batches);
   const sessions = useSshStore((s) => s.sessions);
-  return <>{batches.map((batch) => <div className="upload-batch" key={batch.id} data-batch-id={batch.id}>
+  const active = batches.map((batch) => ({ ...batch, roots: batch.roots.filter((root) => uploadActive(root.status)) })).filter((batch) => batch.roots.length > 0);
+  return <>{active.map((batch) => <div className="upload-batch" key={batch.id} data-batch-id={batch.id}>
     <div className="upload-batch-heading" title={batch.remoteDirectory}>{servers.find((server) => server.id === sessions[batch.sessionId]?.serverId)?.name ?? batch.sessionId} · {batch.remoteDirectory}</div>
     {batch.roots.map((root) => <UploadRootRow key={root.id} batch={batch} root={root} />)}
   </div>)}</>;

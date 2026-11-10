@@ -13,7 +13,8 @@ test('downloads keep the selected directory and original session, rejecting unsa
   assert.equal(downloadRequests('s', '/', files, true)[0].localPath, '/中文 文件.txt');
   assert.equal(downloadRequests('s', '/local', files, true)[0].overwrite, true);
   for (const name of ['..', '../escape', 'a\\b', 'file:stream', 'NUL.txt', 'trailing.', '\x00']) assert.throws(() => downloadRequests('s', '/local', [{ ...files[0], name }], false));
-  assert.throws(() => downloadRequests('s', '/local', [{ ...files[0], fileType: 'directory' }], false));
+  assert.equal(downloadRequests('s', '/local', [{ ...files[0], fileType: 'directory' }], false)[0].remotePath, files[0].path);
+  assert.throws(() => downloadRequests('s', '/local', [{ ...files[0], fileType: 'symlink' }], false));
 });
 
 test('symbolic permissions include file type and special permission bits', async () => {
@@ -43,9 +44,10 @@ test('out-of-order initial snapshots cannot revert terminal transfer states', ()
 });
 test('file use cases pass browser identity and validated paths to gateway', async () => {
   const calls = [];
-  const useCases = createSftpUseCases({ mkdir: async (...args) => calls.push(args), rename: async (...args) => calls.push(args), remove: async (...args) => calls.push(args) });
+  const useCases = createSftpUseCases({ mkdir: async (...args) => calls.push(args), rename: async (...args) => calls.push(args), remove: async (...args) => calls.push(args), changePermissions: async (...args) => calls.push(args) });
+  await useCases.changePermissions('b', '/tmp/a', 0o775, true);
   await useCases.mkdir('b', '/tmp', '目录'); await useCases.rename('b', '/tmp/a', 'new name'); await useCases.remove('b', ['/tmp/a', '/tmp/b']);
-  assert.deepEqual(calls, [['b', '/tmp/目录'], ['b', '/tmp/a', '/tmp/new name'], ['b', '/tmp/a'], ['b', '/tmp/b']]);
+  assert.deepEqual(calls, [['b', '/tmp/a', 0o775, true], ['b', '/tmp/目录'], ['b', '/tmp/a', '/tmp/new name'], ['b', '/tmp/a'], ['b', '/tmp/b']]);
   assert.throws(() => useCases.mkdir('b', '/tmp', '../escape'));
 });
 

@@ -1,0 +1,75 @@
+import { useEffect, useRef, useState } from 'react';
+import { useServerStore } from '@/presentation/stores/server-store';
+import { useSshStore } from '@/presentation/stores/ssh-store';
+import { useTransferStore } from '@/presentation/stores/transfer-store';
+import { useUploadStore } from '@/presentation/stores/upload-store';
+import { errorMessage, isDesktop } from '@/infrastructure/api/ssh-api';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { emit } from '@tauri-apps/api/event';
+import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-settings-store';
+import { exchangeSftpWorkspace } from '@/infrastructure/api/window-api';
+import { restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
+import { SftpPanel, type SftpPanelHandle } from './SftpPanel';
+
+export function SftpWindow({ sessionId }: { sessionId: string }) {
+  const servers = useServerStore((s) => s.servers);
+  const session = useSshStore((s) => s.sessions[sessionId]);
+  const [queueHeight, setQueueHeight] = useState(35);
+  const panel = useRef<SftpPanelHandle>(null);
+  const [ready, setReady] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [theme, setTheme] = useState(() => localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light');
+  const { position, setPosition } = useSftpSettings();
+  const move = async (next: SftpPosition) => {
+    if (next === 'window' || locked || moving || !ready) return;
+    if (useTransferStore.getState().downloads.length) { setError('请先处理待确认或失败的下载，再移动窗口。'); return; }
+    setMoving(true); setError(null);
+    try {
+      if (!await panel.current?.prepareClose()) return;
+      await emit('sftp://dock', { sessionId, position: next });
+      setPosition(next);
+      await getCurrentWindow().destroy();
+    } catch (error) { panel.current?.resume(); setError(errorMessage(error)); }
+    finally { setMoving(false); }
+  };
+  useEffect(() => {
+    const syncTheme = (event: StorageEvent) => { if (event.key === 'oneshell-theme') setTheme(event.newValue === 'dark' ? 'dark' : 'light'); };
+    window.addEventListener('storage', syncTheme);
+    return () => window.removeEventListener('storage', syncTheme);
+  }, []);
+  useEffect(() => {
+    if (!isDesktop()) { setError('独立 SFTP 窗口需要桌面版。'); return; }
+    let disposed = false;
+    const stops: (() => void)[] = [];
+    const initialize = async () => {
+      const snapshot = await exchangeSftpWorkspace(sessionId);
+      if (disposed) return;
+      restoreSftpWorkspace(sessionId, snapshot);
+      await useServerStore.getState().load();
+      // Load connection state first so stale queue snapshots cannot revive a closed session.
+      for (const store of [useSshStore, useTransferStore, useUploadStore]) {
+        if (disposed) return;
+        const stop = await store.getState().initialize();
+        if (disposed) stop(); else stops.push(stop);
+      }
+      if (!disposed) setReady(true);
+    };
+    void initialize().catch((error: unknown) => { if (!disposed) setError(errorMessage(error)); });
+    return () => { disposed = true; stops.forEach((stop) => stop()); };
+  }, []);
+  const server = servers.find((server) => server.id === session?.serverId);
+  return <div className="app-shell sftp-window" data-theme={theme} onContextMenuCapture={(event) => {
+    const target = event.target;
+    if (!(target instanceof Element) || !target.closest('input, textarea, select, [contenteditable="true"]')) event.preventDefault();
+  }}>
+    <div className="panel-heading"><span className="panel-title">文件 · {server?.name ?? 'SFTP'}</span><div className="sftp-position" role="group" aria-label="文件面板位置">
+      <button aria-pressed={position === 'right'} disabled={!ready || locked || moving} onClick={() => void move('right')}>右侧</button>
+      <button aria-pressed={position === 'bottom'} disabled={!ready || locked || moving} onClick={() => void move('bottom')}>下方</button>
+      <button aria-pressed={position === 'window'} disabled={!ready || locked || moving} onClick={() => void move('window')}>新窗口</button>
+    </div></div>
+    {error && <p className="sftp-error" role="alert">{error}</p>}
+    {ready && <SftpPanel closeRef={panel} onInteractionLockChange={setLocked} standalone sessionId={sessionId} servers={servers} queueHeight={queueHeight} onQueueHeight={setQueueHeight} />}
+  </div>;
+}

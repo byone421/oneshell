@@ -10,13 +10,13 @@ pub struct LocalEntry {
     pub path: String,
     pub kind: String,
     pub size: u64,
+    pub modified_at: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalListing {
     pub path: String,
     pub parent: Option<String>,
-    pub roots: Vec<String>,
     pub files: Vec<LocalEntry>,
 }
 pub struct UploadSourceFile {
@@ -33,7 +33,14 @@ pub struct UploadSource {
 #[async_trait]
 pub trait LocalFiles: Send + Sync {
     async fn list(&self, path: Option<&str>) -> Result<LocalListing>;
+    async fn read_text(&self, path: &str) -> Result<(String, u64)>;
+    async fn write_text(&self, path: &str, content: &str, expected: &str) -> Result<()>;
+    async fn rename(&self, path: &str, name: &str) -> Result<()>;
+    async fn remove(&self, path: &str) -> Result<()>;
     async fn scan(&self, path: &str, abort: Arc<AtomicBool>) -> Result<UploadSource>;
+}
+pub trait LocalFileOpener: Send + Sync {
+    fn open(&self, path: &str) -> Result<()>;
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

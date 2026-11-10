@@ -12,8 +12,8 @@ export interface Server {
   privateKeyPath?: string;
   passphraseRef?: string;
   remark?: string;
-  sftpLocalPath?: string;
-  sftpRemotePath?: string;
+  sftpLocalPath?: string | null;
+  sftpRemotePath?: string | null;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
@@ -34,6 +34,7 @@ export interface ServerGroupRepository {
   list(): Promise<ServerGroup[]>;
   create(input: ServerGroupInput): Promise<ServerGroup>;
   update(id: string, input: ServerGroupInput): Promise<ServerGroup>;
+  reorder(ids: string[]): Promise<ServerGroup[]>;
   remove(id: string): Promise<void>;
 }
 

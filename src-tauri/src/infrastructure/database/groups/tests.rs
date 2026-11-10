@@ -34,6 +34,20 @@ fn server(id: &str, group_id: &str) -> Server {
 }
 
 #[tokio::test]
+async fn group_order_persists_and_rejects_stale_lists() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("order.db");
+    let db = Database::open(&path).await.unwrap();
+    let ids = vec!["personal".to_string(), "production".to_string()];
+    let reordered = db.reorder_groups(ids.clone()).await.unwrap();
+    assert_eq!(reordered.iter().map(|g| &g.id).collect::<Vec<_>>(), ids.iter().collect::<Vec<_>>());
+    assert!(db.reorder_groups(vec!["personal".into(), "personal".into()]).await.is_err());
+    db.pool.close().await;
+    let reopened = Database::open(&path).await.unwrap();
+    assert_eq!(reopened.list_groups().await.unwrap().iter().map(|g| g.id.clone()).collect::<Vec<_>>(), ids);
+}
+
+#[tokio::test]
 async fn groups_validate_deduplicate_update_and_remain_deleted_after_restart() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("groups.db");

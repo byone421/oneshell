@@ -1,5 +1,6 @@
 // Development-only fixture: real App/terminal components, simulated gateways, no SSH or credentials.
 import { createRoot } from 'react-dom/client';
+import { StrictMode } from 'react';
 import App from '../src/app/App';
 import { useServerStore } from '../src/presentation/stores/server-store';
 import { useSshStore } from '../src/presentation/stores/ssh-store';
@@ -16,7 +17,8 @@ import type { TerminalInfo, TerminalPacket } from '../src/domain/entities/termin
 import '../src/presentation/styles/index.css';
 
 const servers: Server[] = ['a', 'b'].map((id) => ({ id, name: `服务器 ${id.toUpperCase()}`, groupId: 'production',
-  host: `${id}.fixture.invalid`, port: 22, username: 'fixture', authType: 'password', sortOrder: 0, createdAt: '', updatedAt: '' }));
+  host: `${id}.fixture.invalid`, port: 22, username: 'fixture', authType: 'password',
+  sftpLocalPath: null, sftpRemotePath: null, sortOrder: 0, createdAt: '', updatedAt: '' }));
 const sessions: SshSession[] = ['session-a', 'session-a2', 'session-b'].map((sessionId) => ({
   revision: 1, sessionId, serverId: sessionId === 'session-b' ? 'b' : 'a', status: 'connected',
   connectedAt: 1, lastActivityAt: 1, hostKey: null, error: null
@@ -28,12 +30,14 @@ const defaults: Record<string, string> = { 'session-a': '/home/a', 'session-a2':
 const browsers = new Map<string, string>();
 const invalidPaths = new Set<string>();
 const createdDirectories = new Set<string>();
-const calls: { method: string; sessionId?: string; browserId?: string; path?: string; request?: TransferRequest; uploadRequest?: UploadRequest; size?: { cols: number; rows: number } }[] = [];
+const calls: { method: string; sessionId?: string; browserId?: string; path?: string; request?: TransferRequest; uploadRequest?: UploadRequest; size?: { cols: number; rows: number }; content?: string; expectedFingerprint?: string; overwrite?: boolean; permissions?: number; recursive?: boolean }[] = [];
 let listDelay = 0;
 let uploadPaths = ['D:\\fixture\\中文 文件.txt', 'D:\\fixture\\second.txt'];
 let holdStarts = false;
+let conflictNextInlineSave = false;
+let conflictNextExternalSave = false;
 const waitingStarts: (() => void)[] = [];
-const listing = (path: string): DirectoryListing => ({ path, files: [file(`${path}/目录 文件`, true), file(`${path}/中文 文件.txt`), file(`${path}/notes.txt`), ...[...createdDirectories].filter((directory) => directory.slice(0, directory.lastIndexOf('/')) === path).map((directory) => file(directory, true))] });
+const listing = (path: string): DirectoryListing => ({ path, files: [file(`${path}/目录 文件`, true), file(`${path}/中文 文件.txt`), file(`${path}/notes.txt`), { ...file(`${path}/large.txt`), size: 2 * 1024 * 1024 + 1 }, file(`${path}/binary.bin`), ...[...createdDirectories].filter((directory) => directory.slice(0, directory.lastIndexOf('/')) === path).map((directory) => file(directory, true))] });
 Object.assign(sftpGateway, {
   async inspect(request) {
     const source = file(request.direction === 'download' ? request.remotePath : request.localPath);
@@ -52,6 +56,22 @@ Object.assign(sftpGateway, {
     return listing(path);
   },
   async stat(_browserId, path) { return file(path); },
+  async editRead(_browserId, path) {
+    calls.push({ method: 'editRead', path });
+    if (path.endsWith('large.txt')) return { kind: 'tooLarge', size: 2 * 1024 * 1024 + 1 };
+    if (path.endsWith('binary.bin')) return { kind: 'binary', fingerprint: 'binary-version' };
+    return { kind: 'text', content: 'hello\r\nworld', fingerprint: 'original-version' };
+  },
+  async editSave(_browserId, path, content, expectedFingerprint, overwrite) {
+    calls.push({ method: 'editSave', path, content, expectedFingerprint, overwrite });
+    if (!overwrite && conflictNextInlineSave) { conflictNextInlineSave = false; throw { code: 'fileChanged' }; }
+    return 'saved-version';
+  },
+  async externalEditOpen(_browserId, path) { const edit = { id: crypto.randomUUID(), fileName: path.split('/').at(-1) ?? '' }; calls.push({ method: 'externalEditOpen', path }); return edit; },
+  async externalEditSave(editId, overwrite) { calls.push({ method: 'externalEditSave', path: editId, overwrite }); if (!overwrite && conflictNextExternalSave) { conflictNextExternalSave = false; throw { code: 'fileChanged' }; } return 'saved-version'; },
+  async externalEditReload(editId) { calls.push({ method: 'externalEditReload', path: editId }); return { id: crypto.randomUUID(), fileName: 'large.txt' }; },
+  async externalEditDiscard(editId) { calls.push({ method: 'externalEditDiscard', path: editId }); },
+  async changePermissions(_browserId, path, permissions, recursive) { calls.push({ method: 'changePermissions', path, permissions, recursive }); },
   async mkdir(_browserId, path) { calls.push({ method: 'mkdir', path }); createdDirectories.add(path); },
   async rename(_browserId, _from, _to) {},
   async remove(_browserId, _path) {},
@@ -86,12 +106,18 @@ Object.assign(uploadGateway, {
     const current = path ?? '/local';
     calls.push({ method: 'localList', path: current });
     if (invalidPaths.has(current)) throw new Error('fixture: invalid local directory');
-    return { path: current, parent: current === '/local' ? '/' : '/local', roots: ['/local', '/'], files: [
+    return { path: current, parent: current === '/local' ? '/' : '/local', files: [
       { path: `${current}/项目 文件`, name: '项目 文件', kind: 'directory', size: 0 },
       { path: `${current}/空目录`, name: '空目录', kind: 'directory', size: 0 },
-      { path: `${current}/plain.txt`, name: 'plain.txt', kind: 'file', size: 50 }
+      { path: `${current}/plain.txt`, name: 'plain.txt', kind: 'file', size: 50 },
+      { path: `${current}/large.txt`, name: 'large.txt', kind: 'file', size: 2 * 1024 * 1024 + 1 }
     ] };
   },
+  async localReadText(path) { calls.push({ method: 'localReadText', path }); if (path.endsWith('large.txt')) throw { code: 'editFileTooLarge' }; return 'hello\r\nworld'; },
+  async localWriteText(path, content) { calls.push({ method: 'localWriteText', path, content }); },
+  async localRename(path, name) { calls.push({ method: 'localRename', path, content: name }); },
+  async localRemove(path) { calls.push({ method: 'localRemove', path }); },
+  async localOpen(path) { calls.push({ method: 'localOpen', path }); },
   async create(request) {
     calls.push({ method: 'uploadCreate', uploadRequest: request });
     const id = crypto.randomUUID();
@@ -167,6 +193,7 @@ declare global {
       holdStarts: (hold: boolean) => void;
       batches: () => UploadBatch[];
       staleBatch: () => void;
+      conflictNextSave: (mode: 'inline' | 'external') => void;
     };
   }
 }
@@ -177,6 +204,7 @@ window.sftpFixture = { calls, delayList: (ms) => { listDelay = ms; }, invalidate
   pickPaths: (paths) => { uploadPaths = paths; },
   holdStarts: (hold) => { holdStarts = hold; if (!hold) waitingStarts.splice(0).forEach((resolve) => resolve()); },
   batches: () => useUploadStore.getState().batches,
-  staleBatch: () => { const batch = useUploadStore.getState().batches[0]; if (batch) useUploadStore.getState().update({ ...batch, revision: 0, roots: [] }); }
+  staleBatch: () => { const batch = useUploadStore.getState().batches[0]; if (batch) useUploadStore.getState().update({ ...batch, revision: 0, roots: [] }); },
+  conflictNextSave: (mode) => { if (mode === 'inline') conflictNextInlineSave = true; else conflictNextExternalSave = true; }
 };
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>);

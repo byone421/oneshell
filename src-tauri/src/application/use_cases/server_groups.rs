@@ -20,4 +20,7 @@ impl GroupApplication {
     pub async fn delete(&self, id: &str) -> Result<()> {
         self.groups.delete_group(id).await
     }
+    pub async fn reorder(&self, ids: Vec<String>) -> Result<Vec<ServerGroup>> {
+        self.groups.reorder_groups(ids).await
+    }
 }

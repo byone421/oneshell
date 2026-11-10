@@ -6,7 +6,7 @@ export function childPath(parent: string, name: string) {
 }
 export function parentPath(path: string) { return path.replace(/\/+$/u, '').replace(/\/[^/]*$/u, '') || '/'; }
 export function downloadRequests(sessionId: string, directory: string, files: RemoteFile[], overwrite: boolean): TransferRequest[] {
-  if (!directory || !files.length || files.some((file) => file.fileType !== 'file')) throw new Error('请选择普通文件及本地目标目录。');
+  if (!directory || !files.length || files.some((file) => !['file', 'directory'].includes(file.fileType))) throw new Error('请选择普通文件或目录及本地目标目录。');
   return files.map((file) => {
     childPath('/', file.name);
     if (/[<>:"|?*]/u.test(file.name) || /[. ]$/u.test(file.name) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(file.name)) throw new Error(`文件名无法安全保存到本地：${file.name}`);
@@ -45,6 +45,13 @@ export function createSftpUseCases(gateway: SftpGateway) {
     close: (browserId: string) => gateway.close(browserId),
     list: (browserId: string, path: string) => gateway.list(browserId, path),
     stat: (browserId: string, path: string) => gateway.stat(browserId, path),
+    editRead: (browserId: string, path: string) => gateway.editRead(browserId, path),
+    editSave: (browserId: string, path: string, content: string, expectedFingerprint: string, overwrite: boolean) => gateway.editSave(browserId, path, content, expectedFingerprint, overwrite),
+    externalEditOpen: (browserId: string, path: string) => gateway.externalEditOpen(browserId, path),
+    externalEditSave: (editId: string, overwrite: boolean) => gateway.externalEditSave(editId, overwrite),
+    externalEditReload: (editId: string) => gateway.externalEditReload(editId),
+    externalEditDiscard: (editId: string) => gateway.externalEditDiscard(editId),
+    changePermissions: (browserId: string, path: string, permissions: number, recursive: boolean) => gateway.changePermissions(browserId, path, permissions, recursive),
     mkdir: (browserId: string, parent: string, name: string) => gateway.mkdir(browserId, childPath(parent, name)),
     async remove(browserId: string, paths: string[]) { for (const path of paths) await gateway.remove(browserId, path); },
     rename: (browserId: string, path: string, name: string) => gateway.rename(browserId, path, childPath(parentPath(path), name)),

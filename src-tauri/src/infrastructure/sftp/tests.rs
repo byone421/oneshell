@@ -9,7 +9,7 @@ use crate::{
 };
 use russh_sftp::protocol::{self, Attrs, Data, Handle, Name, OpenFlags, Status, Version};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -43,6 +43,7 @@ pub(super) struct FsState {
     closed: Arc<AtomicUsize>,
     no_posix_rename: Arc<AtomicBool>,
     write_offsets: Arc<std::sync::Mutex<Vec<u64>>>,
+    permissions: Arc<std::sync::Mutex<HashMap<PathBuf, u32>>>,
 }
 struct FsHandler {
     state: FsState,
@@ -68,12 +69,27 @@ impl FsHandler {
     fn path(&self, path: &str) -> PathBuf {
         self.state.root.join(path.trim_start_matches('/'))
     }
-    fn attrs(path: &Path) -> std::result::Result<FileAttributes, StatusCode> {
-        let meta = std::fs::metadata(path).map_err(code)?;
+    fn attrs(&self, path: &Path) -> std::result::Result<FileAttributes, StatusCode> {
+        let meta = std::fs::symlink_metadata(path).map_err(code)?;
         let mut attrs = FileAttributes::empty();
         attrs.size = Some(meta.len());
         attrs.mtime = Some(1_700_000_000);
-        attrs.permissions = Some(if meta.is_dir() { 0o040755 } else { 0o100644 });
+        let default_mode = if meta.file_type().is_symlink() {
+            0o120777
+        } else if meta.is_dir() {
+            0o040755
+        } else {
+            0o100644
+        };
+        attrs.permissions = Some(
+            *self
+                .state
+                .permissions
+                .lock()
+                .unwrap()
+                .get(path)
+                .unwrap_or(&default_mode),
+        );
         Ok(attrs)
     }
 }
@@ -97,7 +113,7 @@ impl russh_sftp::server::Handler for FsHandler {
     }
     async fn realpath(&mut self, id: u32, path: String) -> std::result::Result<Name, StatusCode> {
         let path = if path == "." { "/".into() } else { path };
-        Self::attrs(&self.path(&path))?;
+        self.attrs(&self.path(&path))?;
         Ok(Name {
             id,
             files: vec![protocol::File::dummy(path)],
@@ -106,7 +122,7 @@ impl russh_sftp::server::Handler for FsHandler {
     async fn lstat(&mut self, id: u32, path: String) -> std::result::Result<Attrs, StatusCode> {
         Ok(Attrs {
             id,
-            attrs: Self::attrs(&self.path(&path))?,
+            attrs: self.attrs(&self.path(&path))?,
         })
     }
     async fn opendir(&mut self, id: u32, path: String) -> std::result::Result<Handle, StatusCode> {
@@ -126,7 +142,7 @@ impl russh_sftp::server::Handler for FsHandler {
                 let entry = entry.map_err(code)?;
                 Ok(protocol::File::new(
                     entry.file_name().to_string_lossy(),
-                    Self::attrs(&entry.path())?,
+                    self.attrs(&entry.path())?,
                 ))
             })
             .collect::<std::result::Result<Vec<_>, StatusCode>>()?;
@@ -139,6 +155,21 @@ impl russh_sftp::server::Handler for FsHandler {
         _: FileAttributes,
     ) -> std::result::Result<Status, StatusCode> {
         std::fs::create_dir(self.path(&path)).map_err(code)?;
+        Ok(ok(id))
+    }
+    async fn setstat(
+        &mut self,
+        id: u32,
+        path: String,
+        attrs: FileAttributes,
+    ) -> std::result::Result<Status, StatusCode> {
+        if let Some(mode) = attrs.permissions {
+            self.state
+                .permissions
+                .lock()
+                .unwrap()
+                .insert(self.path(&path), mode);
+        }
         Ok(ok(id))
     }
     async fn rmdir(&mut self, id: u32, path: String) -> std::result::Result<Status, StatusCode> {
@@ -380,6 +411,7 @@ impl Fixture {
             closed: Arc::default(),
             no_posix_rename: Arc::default(),
             write_offsets: Arc::default(),
+            permissions: Arc::default(),
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -485,6 +517,24 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn download_directory_preserves_tree_and_existing_target() {
+    let fixture = Fixture::start().await;
+    let root = fixture.state.root.join("tree");
+    std::fs::create_dir_all(root.join("nested")).unwrap();
+    std::fs::create_dir_all(root.join("empty")).unwrap();
+    std::fs::write(root.join("nested").join("file.txt"), b"contents").unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let target = local.path().join("tree");
+    let request = fixture.request(Direction::Download, &target, "/tree");
+    let transfer = fixture.manager.transfer(request.clone()).await.unwrap();
+    assert_eq!(fixture.wait(&transfer.transfer_id).await.status, TransferStatus::Completed);
+    assert_eq!(std::fs::read(target.join("nested").join("file.txt")).unwrap(), b"contents");
+    assert!(target.join("empty").is_dir());
+    assert!(matches!(fixture.manager.transfer(request).await, Err(SshError::FileExists)));
+    fixture.stop().await;
+}
+
+#[tokio::test]
 async fn resume_checks_existing_content_and_preserves_mismatches_in_both_directions() {
     let fixture = Fixture::start().await;
     let local = tempfile::tempdir().unwrap();
@@ -545,6 +595,16 @@ async fn directory_crud_streaming_roundtrip_and_terminal_are_independent() {
     let fixture = Fixture::start().await;
     std::fs::create_dir(fixture.state.root.join("目录")).unwrap();
     std::fs::write(fixture.state.root.join(".隐藏 文件"), b"hidden").unwrap();
+    let delete_tree = fixture.state.root.join("待删除").join("子目录");
+    std::fs::create_dir_all(&delete_tree).unwrap();
+    std::fs::write(delete_tree.join("nested.txt"), b"nested").unwrap();
+    std::fs::write(fixture.state.root.join("待删除").join("root.txt"), b"root").unwrap();
+    #[cfg(unix)]
+    {
+        let outside = fixture.state.root.join("outside.txt");
+        std::fs::write(&outside, b"keep").unwrap();
+        std::os::unix::fs::symlink(&outside, delete_tree.join("link.txt")).unwrap();
+    }
     let listing = fixture.manager.open("session", "browser").await.unwrap();
     assert!(listing.files[0].is_directory);
     assert!(listing.files.iter().any(|f| f.name == ".隐藏 文件"));
@@ -561,6 +621,13 @@ async fn directory_crud_streaming_roundtrip_and_terminal_are_independent() {
             .unwrap()
             .path,
         "/新建 目录"
+    );
+    fixture.manager.remove("browser", "/待删除").await.unwrap();
+    assert!(!fixture.state.root.join("待删除").exists());
+    #[cfg(unix)]
+    assert_eq!(
+        std::fs::read(fixture.state.root.join("outside.txt")).unwrap(),
+        b"keep"
     );
     let local = tempfile::tempdir().unwrap();
     for size in [0, 13, 8 * 1024 * 1024] {
@@ -642,6 +709,205 @@ async fn directory_crud_streaming_roundtrip_and_terminal_are_independent() {
         .await
         .unwrap_err();
     fixture.stop().await;
+}
+
+#[tokio::test]
+async fn permissions_can_be_changed_recursively_without_following_symlinks() {
+    let fixture = Fixture::start().await;
+    let nested = fixture.state.root.join("permissions").join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("file.txt"), b"content").unwrap();
+    #[cfg(unix)]
+    {
+        let outside = fixture.state.root.join("outside.txt");
+        std::fs::write(&outside, b"outside").unwrap();
+        std::os::unix::fs::symlink(&outside, nested.join("link.txt")).unwrap();
+    }
+    fixture
+        .manager
+        .open("session", "permissions-browser")
+        .await
+        .unwrap();
+
+    fixture
+        .manager
+        .change_permissions("permissions-browser", "/permissions", 0o700, false)
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture
+            .manager
+            .stat("permissions-browser", "/permissions")
+            .await
+            .unwrap()
+            .permissions
+            .unwrap()
+            & 0o777,
+        0o700
+    );
+    assert_eq!(
+        fixture
+            .manager
+            .stat("permissions-browser", "/permissions/nested/file.txt")
+            .await
+            .unwrap()
+            .permissions
+            .unwrap()
+            & 0o777,
+        0o644
+    );
+
+    fixture
+        .manager
+        .change_permissions("permissions-browser", "/permissions", 0o750, true)
+        .await
+        .unwrap();
+    for path in [
+        "/permissions",
+        "/permissions/nested",
+        "/permissions/nested/file.txt",
+    ] {
+        assert_eq!(
+            fixture
+                .manager
+                .stat("permissions-browser", path)
+                .await
+                .unwrap()
+                .permissions
+                .unwrap()
+                & 0o777,
+            0o750
+        );
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            fixture
+                .manager
+                .stat("permissions-browser", "/permissions/nested/link.txt")
+                .await
+                .unwrap()
+                .permissions
+                .unwrap()
+                & 0o777,
+            0o777
+        );
+        assert_eq!(
+            fixture
+                .manager
+                .stat("permissions-browser", "/outside.txt")
+                .await
+                .unwrap()
+                .permissions
+                .unwrap()
+                & 0o777,
+            0o644
+        );
+    }
+    fixture.manager.close("permissions-browser").await.unwrap();
+    fixture.stop().await;
+}
+
+#[tokio::test]
+async fn edit_reads_utf8_and_saves_atomically_only_when_the_remote_version_matches() {
+    let fixture = Fixture::start().await;
+    let remote_file = fixture.state.root.join("edit.txt");
+    std::fs::write(&remote_file, b"before\r\n").unwrap();
+    fixture
+        .manager
+        .open("session", "edit-browser")
+        .await
+        .unwrap();
+
+    let original = fixture
+        .manager
+        .read_file("edit-browser", "/edit.txt")
+        .await
+        .unwrap();
+    let version = fingerprint(&original);
+    assert_eq!(original, b"before\r\n");
+    assert!(matches!(
+        fixture
+            .manager
+            .write_file(
+                "edit-browser",
+                "/edit.txt",
+                b"stale".to_vec(),
+                "wrong-version",
+                false
+            )
+            .await,
+        Err(SshError::FileChanged)
+    ));
+    assert_eq!(std::fs::read(&remote_file).unwrap(), b"before\r\n");
+
+    let saved = fixture
+        .manager
+        .write_file(
+            "edit-browser",
+            "/edit.txt",
+            b"after\r\n".to_vec(),
+            &version,
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved, fingerprint(b"after\r\n"));
+    assert_eq!(std::fs::read(&remote_file).unwrap(), b"after\r\n");
+    assert!(!std::fs::read_dir(&fixture.state.root)
+        .unwrap()
+        .any(|entry| entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .contains("oneshell-")));
+
+    std::fs::write(&remote_file, vec![b'x'; 2 * 1024 * 1024 + 1]).unwrap();
+    assert!(matches!(
+        fixture.manager.read_file("edit-browser", "/edit.txt").await,
+        Err(SshError::EditFileTooLarge)
+    ));
+    fixture.manager.close("edit-browser").await.unwrap();
+}
+
+#[tokio::test]
+async fn external_edit_stages_large_files_and_uploads_by_remote_and_local_fingerprints() {
+    let fixture = Fixture::start().await;
+    let remote_file = fixture.state.root.join("large.dat");
+    let original = vec![b'a'; 3 * 1024 * 1024];
+    std::fs::write(&remote_file, &original).unwrap();
+    fixture
+        .manager
+        .open("session", "external-browser")
+        .await
+        .unwrap();
+    let local = tempfile::tempdir().unwrap();
+    let staged = local.path().join("large.dat");
+    let original_fingerprint = fixture
+        .manager
+        .stage_external_file("external-browser", "/large.dat", &staged)
+        .await
+        .unwrap();
+    assert_eq!(original_fingerprint, fingerprint(&original));
+    assert_eq!(std::fs::read(&staged).unwrap(), original);
+
+    std::fs::write(&staged, b"edited externally").unwrap();
+    let local_fingerprint = fingerprint(b"edited externally");
+    let saved = fixture
+        .manager
+        .write_file_from_local(
+            "external-browser",
+            "/large.dat",
+            &staged,
+            &original_fingerprint,
+            &local_fingerprint,
+            false,
+        )
+        .await
+        .unwrap();
+    assert_eq!(saved, local_fingerprint);
+    assert_eq!(std::fs::read(&remote_file).unwrap(), b"edited externally");
+    fixture.manager.close("external-browser").await.unwrap();
 }
 
 #[tokio::test]

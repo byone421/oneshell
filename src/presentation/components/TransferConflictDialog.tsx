@@ -9,7 +9,8 @@ export function TransferConflictDialog({ direction, source, target, sourcePath, 
   direction: Direction; source?: RemoteFile | null; target?: RemoteFile | null; sourcePath: string; targetPath: string;
   onResolve: (resolution: ConflictResolution) => Promise<void>; onCancel: () => void | Promise<void>;
 }) {
-  const [action, setAction] = useState<ConflictAction>('overwrite');
+  const directory = source?.fileType === 'directory' || target?.fileType === 'directory';
+  const [action, setAction] = useState<ConflictAction>(directory ? 'rename' : 'overwrite');
   const [applyAll, setApplyAll] = useState(false);
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -40,11 +41,11 @@ export function TransferConflictDialog({ direction, source, target, sourcePath, 
     <p className="conflict-name">名称<strong>{targetPath.split(/[/\\]/u).at(-1)}</strong></p>
     {info('目标', target, targetPath)}{info('源', source, sourcePath)}
     <div className="conflict-actions"><label>操作<select aria-label="冲突操作" value={action} disabled={busy} onChange={(event) => setAction(event.target.value as ConflictAction)}>
-      <option value="overwrite">覆盖</option><option value="skip">跳过</option><option value="resume">继续{direction === 'upload' ? '上传' : '下载'}</option><option value="rename">重命名</option>
+      {!directory && <option value="overwrite">覆盖</option>}<option value="skip">跳过</option>{!directory && <option value="resume">继续{direction === 'upload' ? '上传' : '下载'}</option>}<option value="rename">重命名</option>
     </select></label><label className="checkbox-field"><input type="checkbox" checked={applyAll} disabled={busy} onChange={(event) => setApplyAll(event.target.checked)} />全部应用</label></div>
     {action === 'rename' && !applyAll && <label className="conflict-rename">新文件名<input aria-label="新文件名" value={newName} disabled={busy} onChange={(event) => setNewName(event.target.value)} placeholder="留空自动生成未使用的名称" /></label>}
     <p className="form-note">{action === 'resume' ? '读取已有内容进行校验，再从断点追加；内容不一致时保留原文件。中断时保留已续传的部分。' : action === 'rename' ? '保留已有文件；全部应用时自动为每个文件生成新名称。' : action === 'skip' ? '保留目标文件，继续处理其他项目。' : '用源文件替换目标文件。'}{applyAll && ' 此选择仅应用到当前传输批次。'}</p>
     {error && <p className="sftp-error" role="alert">{error}</p>}
-    <div className="dialog-footer"><span className="dialog-spacer" /><button className="primary-button" disabled={busy}>{busy ? '处理中…' : '确定'}</button><button className="secondary-button" type="button" disabled={busy} onClick={cancel}>取消本批次</button></div>
+    <div className="dialog-footer"><span className="dialog-spacer" /><button className="secondary-button" type="button" disabled={busy} onClick={cancel}>取消本批次</button><button className="primary-button" disabled={busy}>{busy ? '处理中…' : '确定'}</button></div>
   </form></div>, document.querySelector('.app-shell') ?? document.body);
 }

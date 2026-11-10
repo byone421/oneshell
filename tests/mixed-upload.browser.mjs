@@ -20,6 +20,10 @@ export async function checkMixedUpload(browser, baseUrl = 'http://127.0.0.1:1420
     await page.goto(`${baseUrl}/tests/sftp-ui.html`);
     await page.getByRole('button', { name: '文件', exact: true }).click();
     await page.getByRole('textbox', { name: '远程路径' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '显示传输队列' }).getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.getByRole('separator', { name: '调整传输队列高度' }).count(), 0);
+    await page.getByRole('button', { name: '显示传输队列' }).click();
+    await page.getByRole('button', { name: '隐藏传输队列' }).click();
     const local = page.getByRole('listbox', { name: '本地文件列表' });
     await local.getByRole('option', { name: '项目 文件', exact: true }).waitFor();
     await page.getByRole('button', { name: '下方', exact: true }).click();
@@ -33,6 +37,10 @@ export async function checkMixedUpload(browser, baseUrl = 'http://127.0.0.1:1420
     assert.equal(await page.getByRole('textbox', { name: '本地路径' }).inputValue(), '/local');
     await page.getByRole('button', { name: '上传选中项', exact: true }).click();
     await startUpload();
+    assert.equal(await page.getByRole('button', { name: '隐藏传输队列' }).getAttribute('aria-expanded'), 'true');
+    await page.getByRole('button', { name: '隐藏传输队列' }).click();
+    assert.equal(await page.getByRole('separator', { name: '调整传输队列高度' }).count(), 0);
+    await page.getByRole('button', { name: '显示传输队列' }).click();
     await page.waitForFunction(() => window.sftpFixture.batches().length === 1);
     const batch = await page.evaluate(() => window.sftpFixture.batches()[0]);
     assert.equal(batch.sessionId, 'session-a'); assert.equal(batch.remoteDirectory, '/home/a');

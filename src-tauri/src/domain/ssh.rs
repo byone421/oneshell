@@ -23,6 +23,16 @@ pub enum SshError {
     TransferError,
     #[error("目标已存在，需要明确确认覆盖")]
     FileExists,
+    #[error("远程文件在编辑期间已更改")]
+    FileChanged,
+    #[error("文件超过内置编辑器的 2 MiB 限制")]
+    EditFileTooLarge,
+    #[error("远程文件已删除或不再是普通文件，已阻止保存")]
+    EditTargetUnavailable,
+    #[error("无法使用系统默认编辑器打开文件")]
+    SystemEditorError,
+    #[error("外部编辑副本在保存前发生变化，已阻止覆盖")]
+    ExternalCopyChanged,
     #[error("传输已取消")]
     TransferCancelled,
     #[error("连接超时，请检查地址、端口和网络")]

@@ -30,3 +30,8 @@ pub async fn group_update(
 pub async fn group_delete(app: State<'_, GroupApplication>, id: String) -> Result<()> {
     app.delete(&id).await
 }
+
+#[tauri::command]
+pub async fn group_reorder(app: State<'_, GroupApplication>, ids: Vec<String>) -> Result<Vec<ServerGroup>> {
+    app.reorder(ids).await
+}

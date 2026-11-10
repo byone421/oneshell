@@ -72,6 +72,11 @@ impl LocalFiles for NativeLocalFiles {
                 path: text(&entry.path())?,
                 kind: kind.into(),
                 size: attrs.len(),
+                modified_at: attrs
+                    .modified()
+                    .ok()
+                    .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|time| time.as_secs()),
             });
         }
         files.sort_by(|a, b| {
@@ -79,22 +84,95 @@ impl LocalFiles for NativeLocalFiles {
                 .cmp(&(a.kind == "directory"))
                 .then_with(|| a.name.cmp(&b.name))
         });
-        let mut roots = vec![text(&self.home)?];
-        #[cfg(windows)]
-        for letter in b'A'..=b'Z' {
-            let drive = format!("{}:\\", letter as char);
-            if tokio::fs::metadata(&drive).await.is_ok() {
-                roots.push(drive);
-            }
-        }
-        #[cfg(not(windows))]
-        roots.push("/".into());
         Ok(LocalListing {
             path: text(&path)?,
             parent: path.parent().map(text).transpose()?,
-            roots,
             files,
         })
+    }
+    async fn read_text(&self, path: &str) -> Result<(String, u64)> {
+        let path = Path::new(path);
+        if !path.is_absolute() {
+            return Err(SshError::InvalidInput("请输入本地绝对路径".into()));
+        }
+        let attrs = tokio::fs::symlink_metadata(path).await.map_err(io)?;
+        if !attrs.is_file() || attrs.file_type().is_symlink() {
+            return Err(SshError::InvalidInput("只能编辑普通文件".into()));
+        }
+        if attrs.len() > 2 * 1024 * 1024 {
+            return Err(SshError::InvalidInput(
+                "文件超过内置编辑器的 2 MiB 限制".into(),
+            ));
+        }
+        let bytes = tokio::fs::read(path).await.map_err(io)?;
+        let size = bytes.len() as u64;
+        if size > 2 * 1024 * 1024 {
+            return Err(SshError::InvalidInput(
+                "文件超过内置编辑器的 2 MiB 限制".into(),
+            ));
+        }
+        if bytes.contains(&0) {
+            return Err(SshError::InvalidInput("该文件包含二进制数据".into()));
+        }
+        let content = String::from_utf8(bytes)
+            .map_err(|_| SshError::InvalidInput("该文件不是 UTF-8 文本".into()))?;
+        Ok((content, size))
+    }
+    async fn write_text(&self, path: &str, content: &str, expected: &str) -> Result<()> {
+        if content.len() > 2 * 1024 * 1024 {
+            return Err(SshError::InvalidInput(
+                "文件超过内置编辑器的 2 MiB 限制".into(),
+            ));
+        }
+        let path = Path::new(path);
+        let attrs = tokio::fs::symlink_metadata(path).await.map_err(io)?;
+        if !attrs.is_file() || attrs.file_type().is_symlink() {
+            return Err(SshError::InvalidInput("只能保存到普通文件".into()));
+        }
+        if self
+            .read_text(
+                path.to_str()
+                    .ok_or_else(|| SshError::InvalidInput("本地路径编码无效".into()))?,
+            )
+            .await?
+            .0
+            != expected
+        {
+            return Err(SshError::InvalidInput(
+                "本地文件已被修改，请关闭编辑器并重新打开".into(),
+            ));
+        }
+        tokio::fs::write(path, content).await.map_err(io)
+    }
+    async fn rename(&self, path: &str, name: &str) -> Result<()> {
+        file_name(name)?;
+        let source = Path::new(path);
+        if !source.is_absolute() {
+            return Err(SshError::InvalidInput("本地路径无效".into()));
+        }
+        let target = source
+            .parent()
+            .ok_or_else(|| SshError::InvalidInput("不能重命名磁盘根目录".into()))?
+            .join(name);
+        if target != source && tokio::fs::symlink_metadata(&target).await.is_ok() {
+            return Err(SshError::InvalidInput("目标名称已存在".into()));
+        }
+        tokio::fs::rename(source, target).await.map_err(io)
+    }
+    async fn remove(&self, path: &str) -> Result<()> {
+        let path = Path::new(path);
+        if !path.is_absolute() {
+            return Err(SshError::InvalidInput("本地路径无效".into()));
+        }
+        if path.parent().is_none() {
+            return Err(SshError::InvalidInput("不能删除磁盘根目录".into()));
+        }
+        let attrs = tokio::fs::symlink_metadata(path).await.map_err(io)?;
+        if attrs.is_dir() && !attrs.file_type().is_symlink() {
+            tokio::fs::remove_dir_all(path).await.map_err(io)
+        } else {
+            tokio::fs::remove_file(path).await.map_err(io)
+        }
     }
     async fn scan(&self, path: &str, abort: Arc<AtomicBool>) -> Result<UploadSource> {
         let root = Path::new(path);
@@ -161,5 +239,59 @@ impl LocalFiles for NativeLocalFiles {
             .files
             .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
         Ok(source)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn local_text_edit_limit_and_file_actions() {
+        let temp = tempfile::tempdir().unwrap();
+        let filesystem = NativeLocalFiles {
+            home: temp.path().to_owned(),
+        };
+        let file = temp.path().join("note.txt");
+        tokio::fs::write(&file, "original").await.unwrap();
+        filesystem
+            .write_text(file.to_str().unwrap(), "updated", "original")
+            .await
+            .unwrap();
+        assert_eq!(
+            filesystem
+                .read_text(file.to_str().unwrap())
+                .await
+                .unwrap()
+                .0,
+            "updated"
+        );
+        assert!(filesystem
+            .write_text(file.to_str().unwrap(), "stale", "original")
+            .await
+            .is_err());
+        tokio::fs::write(&file, vec![b'a'; 2 * 1024 * 1024])
+            .await
+            .unwrap();
+        assert_eq!(
+            filesystem
+                .read_text(file.to_str().unwrap())
+                .await
+                .unwrap()
+                .1,
+            2 * 1024 * 1024
+        );
+        tokio::fs::write(&file, vec![b'a'; 2 * 1024 * 1024 + 1])
+            .await
+            .unwrap();
+        assert!(filesystem.read_text(file.to_str().unwrap()).await.is_err());
+        filesystem
+            .rename(file.to_str().unwrap(), "renamed.txt")
+            .await
+            .unwrap();
+        let renamed = temp.path().join("renamed.txt");
+        assert!(renamed.exists());
+        filesystem.remove(renamed.to_str().unwrap()).await.unwrap();
+        assert!(!renamed.exists());
     }
 }

@@ -82,6 +82,26 @@ impl ServerGroupRepository for Database {
             .map_err(db_error)?;
         tx.commit().await.map_err(db_error)
     }
+    async fn reorder_groups(&self, ids: Vec<String>) -> Result<Vec<ServerGroup>> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let current: Vec<String> = sqlx::query_scalar("SELECT id FROM server_groups ORDER BY sort_order, rowid")
+            .fetch_all(&mut *tx).await.map_err(db_error)?;
+        let mut expected = current.clone();
+        let mut supplied = ids.clone();
+        expected.sort();
+        supplied.sort();
+        if expected != supplied {
+            return Err(SshError::InvalidInput("分组列表已发生变化，请刷新后重试。".into()));
+        }
+        for (order, id) in ids.iter().enumerate() {
+            sqlx::query("UPDATE server_groups SET sort_order = ? WHERE id = ?")
+                .bind(order as i64).bind(id).execute(&mut *tx).await.map_err(db_error)?;
+        }
+        let rows = sqlx::query("SELECT * FROM server_groups ORDER BY sort_order, rowid")
+            .fetch_all(&mut *tx).await.map_err(db_error)?;
+        tx.commit().await.map_err(db_error)?;
+        Ok(rows.into_iter().map(group).collect())
+    }
 }
 
 #[cfg(test)]

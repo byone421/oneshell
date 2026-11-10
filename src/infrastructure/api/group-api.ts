@@ -33,5 +33,11 @@ export const groupRepository: ServerGroupRepository = {
   async remove(id) {
     if (isDesktop()) return invoke<void>('group_delete', { id });
     previewGroups = previewGroups.filter((group) => group.id !== id);
+  },
+  async reorder(ids) {
+    if (isDesktop()) return invoke<ServerGroup[]>('group_reorder', { ids });
+    if (ids.length !== previewGroups.length || new Set(ids).size !== ids.length || ids.some((id) => !previewGroups.some((group) => group.id === id))) throw new Error('分组列表已发生变化，请刷新后重试。');
+    previewGroups = ids.map((id, sortOrder) => ({ ...previewGroups.find((group) => group.id === id)!, sortOrder }));
+    return [...previewGroups];
   }
 };
