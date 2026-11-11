@@ -12,9 +12,11 @@ import { terminalGateway } from '@/infrastructure/api/terminal-api';
 import { errorMessage } from '@/infrastructure/api/ssh-api';
 import { useSshStore } from '@/presentation/stores/ssh-store';
 import { useTerminalStore } from '@/presentation/stores/terminal-store';
+import { useI18n } from '@/presentation/i18n';
 
 const useCases = createTerminalUseCases(terminalGateway);
 export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolean }) {
+  const { t } = useI18n();
   const element = useRef<HTMLDivElement>(null);
   const runtime = useRef<{ terminal: Terminal; fit: () => void; search: SearchAddon; sendCommand: (command: string) => boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,44 +136,44 @@ export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolea
     setContextMenu(null);
     terminal?.focus();
   };
-  return <section className="terminal-view" hidden={!active} aria-label={`${tab.title} 终端`}>
+  return <section className="terminal-view" hidden={!active} aria-label={`${tab.title} ${t('终端')}`}>
     <div className="terminal-toolbar">
-      <button onClick={() => void reconnect()}>重连</button>
-      <button onClick={() => { runtime.current?.terminal.clear(); runtime.current?.terminal.focus(); }}>清屏</button>
-      <button onClick={() => setSearching((s) => !s)}>搜索</button>
-      <span className="toolbar-spacer" /><small>{status}</small>
-      <button onClick={() => void useSshStore.getState().disconnect(tab.sessionId)}>断开 SSH</button>
+      <button onClick={() => void reconnect()}>{t('重连')}</button>
+      <button onClick={() => { runtime.current?.terminal.clear(); runtime.current?.terminal.focus(); }}>{t('清屏')}</button>
+      <button onClick={() => setSearching((s) => !s)}>{t('搜索')}</button>
+      <span className="toolbar-spacer" /><small>{t(status)}</small>
+      <button onClick={() => void useSshStore.getState().disconnect(tab.sessionId)}>{t('断开 SSH')}</button>
     </div>
-    {searching && <div className="terminal-search"><input autoFocus aria-label="搜索终端输出" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); } if (e.key === 'Escape') { setSearching(false); runtime.current?.terminal.focus(); } }} placeholder="搜索终端输出" /><button onClick={() => find(true)}>上一个</button><button onClick={() => find()}>下一个</button><button onClick={() => { setSearching(false); runtime.current?.search.clearDecorations(); runtime.current?.terminal.focus(); }}>关闭</button></div>}
+    {searching && <div className="terminal-search"><input autoFocus aria-label={t('搜索终端输出')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); } if (e.key === 'Escape') { setSearching(false); runtime.current?.terminal.focus(); } }} placeholder={t('搜索终端输出')} /><button onClick={() => find(true)}>{t('上一个')}</button><button onClick={() => find()}>{t('下一个')}</button><button onClick={() => { setSearching(false); runtime.current?.search.clearDecorations(); runtime.current?.terminal.focus(); }}>{t('关闭')}</button></div>}
     {error && <div className="terminal-error" role="alert">{error}</div>}
     <div className="terminal-surface" onContextMenu={(event) => {
       event.preventDefault(); event.stopPropagation();
       setContextMenu({ x: Math.max(8, Math.min(event.clientX, window.innerWidth - 176)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 116)), selection: runtime.current?.terminal.getSelection() ?? '' });
     }}><div ref={element} className="xterm-container" /></div>
     {contextMenu && <div className="terminal-context-backdrop" onClick={() => setContextMenu(null)} onContextMenu={(event) => { event.preventDefault(); setContextMenu(null); }}>
-      <div className="sftp-context terminal-context" role="menu" aria-label="终端操作" style={{ left: contextMenu.x, top: contextMenu.y }} onClick={(event) => event.stopPropagation()}>
-        <button role="menuitem" disabled={!contextMenu.selection} onClick={() => void copySelection()}>复制</button>
-        <button role="menuitem" disabled={!canSend} onClick={() => void pasteClipboard()}>粘贴</button>
-        <button role="menuitem" disabled={!contextMenu.selection || !canSend} onClick={pasteSelection}>粘贴已选中</button>
+      <div className="sftp-context terminal-context" role="menu" aria-label={t('终端操作')} style={{ left: contextMenu.x, top: contextMenu.y }} onClick={(event) => event.stopPropagation()}>
+        <button role="menuitem" disabled={!contextMenu.selection} onClick={() => void copySelection()}>{t('复制')}</button>
+        <button role="menuitem" disabled={!canSend} onClick={() => void pasteClipboard()}>{t('粘贴')}</button>
+        <button role="menuitem" disabled={!contextMenu.selection || !canSend} onClick={pasteSelection}>{t('粘贴已选中')}</button>
       </div>
     </div>}
-    <form className={`terminal-command${commandExpanded ? ' expanded' : ''}`} aria-label="发送终端命令" onSubmit={(event) => {
+    <form className={`terminal-command${commandExpanded ? ' expanded' : ''}`} aria-label={t('发送终端命令')} onSubmit={(event) => {
       event.preventDefault();
       if (active && canSend && command.trim() && runtime.current?.sendCommand(command)) {
         setCommand(''); event.currentTarget.querySelector('textarea')?.focus();
       }
     }}>
-      <button className="terminal-command-expand" type="button" aria-label={commandExpanded ? '收起命令编辑框' : '展开命令编辑框'} aria-expanded={commandExpanded} title={commandExpanded ? '收起' : '展开'} onClick={() => setCommandExpanded((expanded) => !expanded)}>
+      <button className="terminal-command-expand" type="button" aria-label={t(commandExpanded ? '收起命令编辑框' : '展开命令编辑框')} aria-expanded={commandExpanded} title={t(commandExpanded ? '收起' : '展开')} onClick={() => setCommandExpanded((expanded) => !expanded)}>
         {commandExpanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
       </button>
-      <textarea aria-label="终端命令" placeholder={commandExpanded ? '输入多行命令，Ctrl+Enter 发送' : '输入命令，按 Enter 发送到当前终端'} value={command} disabled={!canSend} autoComplete="off" spellCheck={false} rows={commandExpanded ? 5 : 1}
+      <textarea aria-label={t('终端命令')} placeholder={t(commandExpanded ? '输入多行命令，Ctrl+Enter 发送' : '输入命令，按 Enter 发送到当前终端')} value={command} disabled={!canSend} autoComplete="off" spellCheck={false} rows={commandExpanded ? 5 : 1}
         onChange={(event) => setCommand(event.target.value)} onKeyDown={(event) => {
           if (event.key !== 'Enter') return;
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) { event.preventDefault(); return; }
           if (event.ctrlKey || event.metaKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); return; }
           if (!commandExpanded) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
         }} />
-      <button type="submit" disabled={!canSend || !command.trim()}>发送</button>
+      <button type="submit" disabled={!canSend || !command.trim()}>{t('发送')}</button>
     </form>
   </section>;
 }

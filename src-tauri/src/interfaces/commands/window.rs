@@ -11,7 +11,11 @@ pub fn app_exit(
     if window.label() != "main" {
         return Err("请从主窗口退出应用。".into());
     }
-    if app.webview_windows().keys().any(|label| label.starts_with("sftp-")) {
+    if app
+        .webview_windows()
+        .keys()
+        .any(|label| label.starts_with("sftp-"))
+    {
         return Err("请先关闭独立 SFTP 窗口，或将它们移回主窗口。".into());
     }
     if force {

@@ -27,6 +27,18 @@ pub fn run() {
             app_name: "OneShell",
         })
         .setup(|app| {
+            let logging = app
+                .path()
+                .app_log_dir()
+                .map_err(std::io::Error::other)
+                .and_then(|path| infrastructure::logging::initialize(&path));
+            if let Err(error) = logging {
+                eprintln!(
+                    "OneShell log file unavailable ({:?}); using stderr",
+                    error.kind()
+                );
+                infrastructure::logging::initialize_stderr();
+            }
             let directory = app.path().app_data_dir()?;
             std::fs::create_dir_all(&directory)?;
             let db = Arc::new(tauri::async_runtime::block_on(
@@ -51,6 +63,7 @@ pub fn run() {
                 sessions.clone(),
                 Arc::new(infrastructure::sftp::SessionTransferHistory::new(
                     sessions.clone(),
+                    db.clone(),
                 )),
                 Arc::new(infrastructure::sftp::TauriTransferEvents(
                     app.handle().clone(),
@@ -106,7 +119,11 @@ pub fn run() {
                         .keys()
                         .any(|label| label.starts_with("sftp-"));
                     api.prevent_close();
-                    let event = if has_sftp_window { "app://close-blocked" } else { "app://close-requested" };
+                    let event = if has_sftp_window {
+                        "app://close-blocked"
+                    } else {
+                        "app://close-requested"
+                    };
                     let _ = window.emit(event, ());
                 }
             }
@@ -130,6 +147,8 @@ pub fn run() {
             interfaces::commands::ssh::ssh_get_status,
             interfaces::commands::ssh::ssh_list_sessions,
             interfaces::commands::ssh::ssh_confirm_host_key,
+            interfaces::commands::ssh::ssh_server_host_key,
+            interfaces::commands::ssh::ssh_forget_host_key,
             interfaces::commands::terminal::terminal_open,
             interfaces::commands::terminal::terminal_write,
             interfaces::commands::terminal::terminal_resize,
@@ -176,8 +195,15 @@ pub fn run() {
             if code.is_none() && exiting.load(Ordering::SeqCst) == 0 {
                 if let Some(window) = app.get_webview_window("main") {
                     api.prevent_exit();
-                    let has_sftp_window = app.webview_windows().keys().any(|label| label.starts_with("sftp-"));
-                    let event = if has_sftp_window { "app://close-blocked" } else { "app://close-requested" };
+                    let has_sftp_window = app
+                        .webview_windows()
+                        .keys()
+                        .any(|label| label.starts_with("sftp-"));
+                    let event = if has_sftp_window {
+                        "app://close-blocked"
+                    } else {
+                        "app://close-requested"
+                    };
                     let _ = window.show();
                     let _ = window.set_focus();
                     let _ = window.emit(event, ());

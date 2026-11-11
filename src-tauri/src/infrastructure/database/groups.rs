@@ -7,20 +7,21 @@ use async_trait::async_trait;
 use sqlx::{sqlite::SqliteRow, Row};
 
 impl Database {
-    pub(super) async fn initialize_groups(&self) -> Result<()> {
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
+    pub(super) async fn initialize_groups(
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    ) -> Result<()> {
         let exists: i64 = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'server_groups')")
-            .fetch_one(&mut *tx).await.map_err(db_error)?;
+            .fetch_one(&mut **tx).await.map_err(db_error)?;
         sqlx::query("CREATE TABLE IF NOT EXISTS server_groups (id TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE, color TEXT NOT NULL, sort_order INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')))")
-            .execute(&mut *tx).await.map_err(db_error)?;
+            .execute(&mut **tx).await.map_err(db_error)?;
         if exists == 0 {
             // Seed once when upgrading existing installations; deleted defaults stay deleted.
             sqlx::query("INSERT INTO server_groups(id, name, color, sort_order) VALUES ('production', '生产环境', '#f59e0b', 0), ('personal', '个人设备', '#3b82f6', 1)")
-                .execute(&mut *tx).await.map_err(db_error)?;
+                .execute(&mut **tx).await.map_err(db_error)?;
             sqlx::query("UPDATE servers SET config = json_set(config, '$.groupId', NULL) WHERE json_extract(config, '$.groupId') IS NOT NULL AND json_extract(config, '$.groupId') NOT IN (SELECT id FROM server_groups)")
-                .execute(&mut *tx).await.map_err(db_error)?;
+                .execute(&mut **tx).await.map_err(db_error)?;
         }
-        tx.commit().await.map_err(db_error)
+        Ok(())
     }
 }
 
@@ -84,21 +85,32 @@ impl ServerGroupRepository for Database {
     }
     async fn reorder_groups(&self, ids: Vec<String>) -> Result<Vec<ServerGroup>> {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
-        let current: Vec<String> = sqlx::query_scalar("SELECT id FROM server_groups ORDER BY sort_order, rowid")
-            .fetch_all(&mut *tx).await.map_err(db_error)?;
+        let current: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM server_groups ORDER BY sort_order, rowid")
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(db_error)?;
         let mut expected = current.clone();
         let mut supplied = ids.clone();
         expected.sort();
         supplied.sort();
         if expected != supplied {
-            return Err(SshError::InvalidInput("分组列表已发生变化，请刷新后重试。".into()));
+            return Err(SshError::InvalidInput(
+                "分组列表已发生变化，请刷新后重试。".into(),
+            ));
         }
         for (order, id) in ids.iter().enumerate() {
             sqlx::query("UPDATE server_groups SET sort_order = ? WHERE id = ?")
-                .bind(order as i64).bind(id).execute(&mut *tx).await.map_err(db_error)?;
+                .bind(order as i64)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
         }
         let rows = sqlx::query("SELECT * FROM server_groups ORDER BY sort_order, rowid")
-            .fetch_all(&mut *tx).await.map_err(db_error)?;
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db_error)?;
         tx.commit().await.map_err(db_error)?;
         Ok(rows.into_iter().map(group).collect())
     }

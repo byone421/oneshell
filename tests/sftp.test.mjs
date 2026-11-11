@@ -42,6 +42,15 @@ test('out-of-order initial snapshots cannot revert terminal transfer states', ()
   assert.equal(mergeTransfer(list, { ...base, transferredBytes: 32, status: 'running' })[0].status, 'completed');
   assert.equal(mergeTransfer(list, { ...base, transferId: 'b' }).length, 2);
 });
+
+test('bounded transfer history never evicts stalled active or queued transfers', () => {
+  let list = [{ transferId: 'slow', status: 'running', transferredBytes: 0 }, { transferId: 'waiting', status: 'queued', transferredBytes: 0 }];
+  for (let index = 0; index < 250; index += 1) list = mergeTransfer(list, { transferId: String(index), status: 'completed', transferredBytes: 1 });
+  assert.equal(list.length, 200);
+  assert.ok(list.some((item) => item.transferId === 'slow'));
+  assert.ok(list.some((item) => item.transferId === 'waiting'));
+  assert.equal(list.filter((item) => item.status === 'completed').length, 198);
+});
 test('file use cases pass browser identity and validated paths to gateway', async () => {
   const calls = [];
   const useCases = createSftpUseCases({ mkdir: async (...args) => calls.push(args), rename: async (...args) => calls.push(args), remove: async (...args) => calls.push(args), changePermissions: async (...args) => calls.push(args) });

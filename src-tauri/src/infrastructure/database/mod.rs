@@ -4,9 +4,12 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
     Row, SqlitePool,
 };
-use std::{path::Path, str::FromStr};
+use std::{path::Path, str::FromStr, time::Duration};
 mod connection_history;
 mod groups;
+mod migrations;
+#[cfg(test)]
+mod tests;
 
 pub struct Database {
     pool: SqlitePool,
@@ -18,43 +21,19 @@ impl Database {
             .map_err(|_| SshError::DatabaseError)?
             .filename(path)
             .create_if_missing(true)
+            .busy_timeout(Duration::from_secs(5))
             .foreign_keys(true);
         let pool = SqlitePoolOptions::new()
             .max_connections(if path == Path::new(":memory:") { 1 } else { 4 })
             .connect_with(options)
             .await
             .map_err(db_error)?;
-        // Idempotent version-one schema; user data is never dropped.
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS servers (id TEXT PRIMARY KEY, config TEXT NOT NULL)",
-        )
-        .execute(&pool)
-        .await
-        .map_err(db_error)?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS host_keys (host TEXT NOT NULL, port INTEGER NOT NULL, key_json TEXT NOT NULL, PRIMARY KEY(host, port))")
-            .execute(&pool).await.map_err(db_error)?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS credential_cleanup (reference TEXT PRIMARY KEY)")
-            .execute(&pool)
-            .await
-            .map_err(db_error)?;
-        sqlx::query("CREATE TABLE IF NOT EXISTS transfer_history (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, data TEXT NOT NULL)")
-            .execute(&pool).await.map_err(db_error)?;
         let database = Self { pool };
-        sqlx::query("CREATE TABLE IF NOT EXISTS connection_history (id TEXT PRIMARY KEY, connected_at INTEGER NOT NULL, data TEXT NOT NULL)")
+        database.migrate().await?;
+        // Recover ALL unfinished rows, including those beyond the UI's 100-row history window.
+        sqlx::query("UPDATE transfer_history SET data = json_set(data, '$.status', 'failed', '$.speed', 0, '$.error', ?) WHERE json_extract(data, '$.status') IN ('queued', 'running')")
+            .bind("应用上次退出时传输未完成，请重新发起传输")
             .execute(&database.pool).await.map_err(db_error)?;
-        database.initialize_groups().await?;
-        use crate::domain::sftp::{TransferHistory, TransferStatus};
-        for mut transfer in database.list_transfers().await? {
-            if matches!(
-                transfer.status,
-                TransferStatus::Queued | TransferStatus::Running
-            ) {
-                transfer.status = TransferStatus::Failed;
-                transfer.speed = 0.0;
-                transfer.error = Some("应用上次退出时传输未完成，请重新发起传输".into());
-                database.save_transfer(&transfer).await?;
-            }
-        }
         Ok(database)
     }
 }
@@ -124,6 +103,13 @@ impl ServerRepository for Database {
         }
         sqlx::query("INSERT INTO servers(id, config) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET config = excluded.config")
             .bind(&server.id).bind(config).execute(&mut *tx).await.map_err(db_error)?;
+        for reference in &server.pending_credential_deletions {
+            sqlx::query("INSERT OR IGNORE INTO credential_cleanup(reference) VALUES (?)")
+                .bind(reference)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
         for reference in [&server.credential_ref, &server.passphrase_ref]
             .into_iter()
             .flatten()
@@ -174,6 +160,16 @@ impl ServerRepository for Database {
 
 #[async_trait]
 impl HostKeyRepository for Database {
+    async fn forget(&self, key: &HostKey) -> Result<()> {
+        sqlx::query("DELETE FROM host_keys WHERE host = ? AND port = ? AND key_json = ?")
+            .bind(&key.host)
+            .bind(key.port)
+            .bind(serde_json::to_string(key).map_err(|_| SshError::DatabaseError)?)
+            .execute(&self.pool)
+            .await
+            .map_err(db_error)?;
+        Ok(())
+    }
     async fn get_host_key(&self, host: &str, port: u16) -> Result<Option<HostKey>> {
         let row = sqlx::query("SELECT key_json FROM host_keys WHERE host = ? AND port = ?")
             .bind(host)

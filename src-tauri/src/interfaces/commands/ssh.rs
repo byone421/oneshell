@@ -3,6 +3,19 @@ use crate::{application::use_cases::ssh::*, domain::ssh::*};
 use tauri::State;
 
 #[tauri::command]
+pub async fn ssh_server_host_key(
+    app: State<'_, SshApplication>,
+    server_id: String,
+) -> Result<Option<HostKey>> {
+    app.server_host_key(&server_id).await
+}
+
+#[tauri::command]
+pub async fn ssh_forget_host_key(app: State<'_, SshApplication>, key: HostKey) -> Result<()> {
+    app.forget_host_key(&key).await
+}
+
+#[tauri::command]
 pub async fn connection_history_list(
     app: State<'_, SshApplication>,
 ) -> Result<Vec<ConnectionRecord>> {

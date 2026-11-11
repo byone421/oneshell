@@ -6,10 +6,12 @@ import { useSftpSettings } from '@/presentation/stores/sftp-settings-store';
 import { openSftpWindow } from '@/infrastructure/api/window-api';
 import { errorMessage } from '@/infrastructure/api/ssh-api';
 import { useTransferStore } from '@/presentation/stores/transfer-store';
+import { useI18n } from '@/presentation/i18n';
 
 export function SftpWorkspace({ children, open, sessionId, serverName, servers, onClose }: {
   children: ReactNode; open: boolean; sessionId: string | null; serverName?: string; servers: Server[]; onClose: () => void;
 }) {
+  const { t } = useI18n();
   const workspace = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState<number | null>(null);
   const [height, setHeight] = useState(40);
@@ -39,8 +41,8 @@ export function SftpWorkspace({ children, open, sessionId, serverName, servers, 
   return <div ref={workspace} className="workspace-split" data-sftp-position={open ? position : undefined}
     style={{ '--sftp-width': width === null ? '480px' : `${width}px`, '--sftp-max-width': width === null ? '50%' : '80%', '--sftp-height': `${height}%` } as CSSProperties}>
     <div className="workspace-content">{children}</div>
-    {open && <aside className="sftp-dock" aria-label="SFTP 文件管理">
-      <div className="sftp-resizer" role="separator" tabIndex={0} aria-label="调整文件面板大小"
+    {open && <aside className="sftp-dock" aria-label={t('SFTP 文件管理')}>
+      <div className="sftp-resizer" role="separator" tabIndex={0} aria-label={t('调整文件面板大小')}
         aria-orientation={position === 'right' ? 'vertical' : 'horizontal'}
         aria-valuemin={0} aria-valuemax={position === 'right' ? 80 : 75}
         aria-valuenow={position === 'right' ? Math.round((width ?? Math.min(480, (workspace.current?.clientWidth ?? 960) * 0.5)) / (workspace.current?.clientWidth || 960) * 100) : Math.round(height)}
@@ -54,13 +56,13 @@ export function SftpWorkspace({ children, open, sessionId, serverName, servers, 
           if (position === 'right' && ['ArrowLeft', 'ArrowRight'].includes(e.key)) { e.preventDefault(); resize(box.right - (width ?? Math.min(480, box.width * 0.5)) + (e.key === 'ArrowLeft' ? -20 : 20), 0); }
           if (position === 'bottom' && ['ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); resize(0, box.bottom - box.height * height / 100 + (e.key === 'ArrowUp' ? -20 : 20)); }
         }} />
-      <div className="panel-heading"><span className="panel-title" title={serverName}><span>文件{serverName ? ` · ${serverName}` : ''}</span></span><div className="sftp-dock-controls">
-        <div className="sftp-position" role="group" aria-label="文件面板位置">
-          <button aria-pressed={position === 'right'} onClick={() => setPosition('right')}>右侧</button>
-          <button aria-pressed={position === 'bottom'} onClick={() => setPosition('bottom')}>下方</button>
-          <button aria-pressed={false} disabled={!sessionId || opening || locked || downloads.length > 0} title={downloads.length ? '请先处理待确认或失败的下载' : '在新窗口打开 SFTP'} onClick={() => void detach()}>新窗口</button>
+      <div className="panel-heading"><span className="panel-title" title={serverName}><span>{t('文件')}{serverName ? ` · ${serverName}` : ''}</span></span><div className="sftp-dock-controls">
+        <div className="sftp-position" role="group" aria-label={t('文件面板位置')}>
+          <button aria-pressed={position === 'right'} onClick={() => setPosition('right')}>{t('右侧')}</button>
+          <button aria-pressed={position === 'bottom'} onClick={() => setPosition('bottom')}>{t('下方')}</button>
+          <button aria-pressed={false} disabled={!sessionId || opening || locked || downloads.length > 0} title={downloads.length ? t('请先处理待确认或失败的下载') : t('在新窗口打开 SFTP')} onClick={() => void detach()}>{t('新窗口')}</button>
         </div>
-        <button className="icon-button" title="关闭文件面板" aria-label="关闭文件面板" disabled={locked} onClick={onClose}><X size={15} /></button>
+        <button className="icon-button" title={t('关闭文件面板')} aria-label={t('关闭文件面板')} disabled={locked} onClick={onClose}><X size={15} /></button>
       </div></div>
       {windowError && <p className="sftp-error" role="alert">{windowError}</p>}
       <SftpPanel onInteractionLockChange={setLocked} key={sessionId ?? 'no-terminal'} sessionId={sessionId} servers={servers} queueHeight={queueHeight} onQueueHeight={setQueueHeight} />

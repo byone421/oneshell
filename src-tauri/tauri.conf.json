@@ -1,9 +1,22 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "OneShell",
+  "mainBinaryName": "OneShell",
   "version": "0.1.0",
   "identifier": "com.oneshell.app",
   "build": { "beforeDevCommand": "npm run dev", "devUrl": "http://localhost:1420", "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
-  "app": { "windows": [{ "title": "OneShell", "width": 1320, "height": 820, "minWidth": 960, "minHeight": 600, "resizable": true, "decorations": false, "dragDropEnabled": false }], "security": { "csp": null } },
-  "bundle": { "active": false, "targets": "all", "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"] }
+  "app": {
+    "windows": [{ "label": "main", "title": "OneShell", "width": 1320, "height": 820, "minWidth": 960, "minHeight": 600, "resizable": true, "decorations": false, "dragDropEnabled": false }],
+    "security": {
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "shortDescription": "OneShell SSH workspace",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+  }
 }

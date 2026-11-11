@@ -121,7 +121,12 @@ impl MonitorManager {
                 return Err(SshError::MonitorUnsupported);
             }
             if status != Some(0) {
-                tracing::warn!(?status, stderr = %String::from_utf8_lossy(&stderr), "Remote monitor command failed");
+                // Remote stderr is untrusted and may include secrets or log control characters.
+                tracing::warn!(
+                    ?status,
+                    stderr_bytes = stderr.len(),
+                    "Remote monitor command failed"
+                );
                 return Err(SshError::MonitorError);
             }
             linux::parse(std::str::from_utf8(&data).map_err(|_| SshError::MonitorError)?)

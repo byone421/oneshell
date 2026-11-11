@@ -84,16 +84,27 @@ impl SshSessions for SessionManager {
         if entry.cancel.is_cancelled() {
             return Err(SshError::SessionClosed);
         }
+        if entry.inner.lock().await.info.status != SshConnectionStatus::Connecting {
+            return Err(SshError::InvalidInput("连接正在使用或等待主机确认".into()));
+        }
         // Track the complete handshake so exit waits for cancellation and stream drop.
         let token = self.tasks.token();
-        let handle = client::connect(
+        let result = client::connect(
             options,
             secrets,
             entry.clone(),
             self.hosts.clone(),
             self.events.clone(),
         )
-        .await?;
+        .await;
+        let handle = match result {
+            Ok(handle) => handle,
+            Err(error) => {
+                tracing::warn!(%error, "SSH connection attempt failed");
+                self.fail(id, error.clone()).await;
+                return Err(error);
+            }
+        };
         if let Some(handle) = handle {
             {
                 let mut inner = entry.inner.lock().await;
@@ -173,6 +184,9 @@ impl SshSessions for SessionManager {
         entry.cancel.cancel();
         let handle = {
             let mut inner = entry.inner.lock().await;
+            if inner.info.status == SshConnectionStatus::Disconnected {
+                return Ok(());
+            }
             inner.info.status = SshConnectionStatus::Disconnected;
             inner.info.revision += 1;
             inner.info.host_key = None;

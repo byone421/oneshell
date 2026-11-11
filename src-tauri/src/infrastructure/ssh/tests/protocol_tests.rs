@@ -138,6 +138,9 @@ impl russh::server::Handler for TestHandler {
         password: &str,
     ) -> std::result::Result<Auth, Self::Error> {
         self.attempts.fetch_add(1, Ordering::SeqCst);
+        if self.terminal_mode.load(Ordering::SeqCst) == 15 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
         Ok(if user == "test" && password == "test-only" {
             Auth::Accept
         } else {
@@ -156,6 +159,59 @@ impl russh::server::Handler for TestHandler {
             Auth::reject()
         })
     }
+}
+
+#[tokio::test]
+async fn authentication_timeout_cleans_session_and_manual_reconnect_uses_new_identity() {
+    let fixture = TestServer::start(new_key().public_key().clone()).await;
+    let hosts = Arc::new(Hosts::default());
+    hosts.trust(&fixture.host_key()).await.unwrap();
+    let events = Arc::new(Events::default());
+    let manager = SessionManager::new(hosts, events.clone());
+    manager.reserve("timeout", "server").await.unwrap();
+    fixture.terminal_mode.store(15, Ordering::SeqCst);
+    let mut config = fixture.options();
+    config.connect_timeout = Duration::from_millis(500);
+    assert!(matches!(
+        manager.establish("timeout", config, secrets()).await,
+        Err(SshError::ConnectionTimeout)
+    ));
+    assert!(fixture.attempts.load(Ordering::SeqCst) > 0);
+    assert_eq!(
+        manager.get("timeout").await.unwrap().status,
+        SshConnectionStatus::Failed
+    );
+    assert!(manager
+        .entry("timeout")
+        .await
+        .unwrap()
+        .inner
+        .lock()
+        .await
+        .handle
+        .is_none());
+    fixture.terminal_mode.store(0, Ordering::SeqCst);
+    manager.reserve("reconnected", "server").await.unwrap();
+    manager
+        .establish("reconnected", fixture.options(), secrets())
+        .await
+        .unwrap();
+    let attempts = fixture.attempts.load(Ordering::SeqCst);
+    assert!(manager
+        .establish("reconnected", fixture.options(), secrets())
+        .await
+        .is_err());
+    assert_eq!(fixture.attempts.load(Ordering::SeqCst), attempts);
+    assert_eq!(
+        manager.get("reconnected").await.unwrap().status,
+        SshConnectionStatus::Connected
+    );
+    manager.disconnect("reconnected").await.unwrap();
+    let revision = manager.get("reconnected").await.unwrap().revision;
+    manager.disconnect("reconnected").await.unwrap();
+    assert_eq!(manager.get("reconnected").await.unwrap().revision, revision);
+    manager.shutdown().await;
+    fixture.stop().await;
 }
 pub(super) struct TestServer {
     port: u16,

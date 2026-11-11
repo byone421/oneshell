@@ -66,7 +66,7 @@ export interface HostKey {
   publicKey: string;
 }
 
-export interface SshError { code: string; message?: string }
+export interface SshError { code: string; category?: string; message?: string }
 
 export interface SshGateway {
   connect(serverId: string, sessionId: string): Promise<SshSession>;
@@ -74,5 +74,7 @@ export interface SshGateway {
   getStatus(sessionId: string): Promise<SshSession>;
   list(): Promise<SshSession[]>;
   confirmHost(sessionId: string, accept: boolean): Promise<SshSession>;
+  serverHostKey(serverId: string): Promise<HostKey | null>;
+  forgetHostKey(key: HostKey): Promise<void>;
   subscribe(callback: (session: SshSession) => void): Promise<() => void>;
 }

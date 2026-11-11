@@ -40,11 +40,26 @@ async fn group_order_persists_and_rejects_stale_lists() {
     let db = Database::open(&path).await.unwrap();
     let ids = vec!["personal".to_string(), "production".to_string()];
     let reordered = db.reorder_groups(ids.clone()).await.unwrap();
-    assert_eq!(reordered.iter().map(|g| &g.id).collect::<Vec<_>>(), ids.iter().collect::<Vec<_>>());
-    assert!(db.reorder_groups(vec!["personal".into(), "personal".into()]).await.is_err());
+    assert_eq!(
+        reordered.iter().map(|g| &g.id).collect::<Vec<_>>(),
+        ids.iter().collect::<Vec<_>>()
+    );
+    assert!(db
+        .reorder_groups(vec!["personal".into(), "personal".into()])
+        .await
+        .is_err());
     db.pool.close().await;
     let reopened = Database::open(&path).await.unwrap();
-    assert_eq!(reopened.list_groups().await.unwrap().iter().map(|g| g.id.clone()).collect::<Vec<_>>(), ids);
+    assert_eq!(
+        reopened
+            .list_groups()
+            .await
+            .unwrap()
+            .iter()
+            .map(|g| g.id.clone())
+            .collect::<Vec<_>>(),
+        ids
+    );
 }
 
 #[tokio::test]
@@ -135,6 +150,11 @@ async fn migration_keeps_existing_default_assignments_and_recovers_orphans() {
         .await
         .unwrap();
     sqlx::query("DROP TABLE server_groups")
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    // Reproduce the actual pre-migration database, which did not carry a schema version.
+    sqlx::query("PRAGMA user_version = 0")
         .execute(&db.pool)
         .await
         .unwrap();

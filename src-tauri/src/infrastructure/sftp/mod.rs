@@ -19,7 +19,7 @@ use tokio::sync::{Mutex, RwLock, Semaphore};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub(super) fn sftp_error(error: Error) -> SshError {
-    tracing::warn!(%error, "SFTP request failed");
+    tracing::warn!(kind = ?std::mem::discriminant(&error), "SFTP request failed");
     SshError::SftpError
 }
 pub(super) fn missing(error: &Error) -> bool {
@@ -368,15 +368,17 @@ pub struct SftpManager {
     owner_names: Arc<Mutex<HashMap<(String, u32), String>>>,
 }
 
-// Queue history belongs to the live SSH connection and never survives an app restart.
+// The visible queue belongs to the live connection; the audit history is persisted separately.
 pub struct SessionTransferHistory {
     sessions: Arc<SessionManager>,
+    persistent: Arc<dyn TransferHistory>,
     entries: Mutex<HashMap<String, (CancellationToken, HashMap<String, Transfer>)>>,
 }
 impl SessionTransferHistory {
-    pub fn new(sessions: Arc<SessionManager>) -> Self {
+    pub fn new(sessions: Arc<SessionManager>, persistent: Arc<dyn TransferHistory>) -> Self {
         Self {
             sessions,
+            persistent,
             entries: Mutex::default(),
         }
     }
@@ -384,7 +386,11 @@ impl SessionTransferHistory {
 #[async_trait]
 impl TransferHistory for SessionTransferHistory {
     async fn save_transfer(&self, transfer: &Transfer) -> Result<()> {
-        let session = self.sessions.entry(&transfer.session_id).await?;
+        // Persist the terminal outcome even if the SSH connection has just disappeared.
+        self.persistent.save_transfer(transfer).await?;
+        let Ok(session) = self.sessions.entry(&transfer.session_id).await else {
+            return Ok(()); // The audit row is already durable; the expired live cache is optional.
+        };
         let mut entries = self.entries.lock().await;
         entries.retain(|_, (cancel, _)| !cancel.is_cancelled());
         if !session.cancel.is_cancelled() {
@@ -393,6 +399,20 @@ impl TransferHistory for SessionTransferHistory {
                 .or_insert_with(|| (session.cancel.clone(), HashMap::new()))
                 .1
                 .insert(transfer.transfer_id.clone(), transfer.clone());
+            if let Some((_, transfers)) = entries.get_mut(&transfer.session_id) {
+                let mut closed: Vec<_> = transfers
+                    .values()
+                    .filter(|t| {
+                        !matches!(t.status, TransferStatus::Queued | TransferStatus::Running)
+                    })
+                    .map(|t| (t.updated_at, t.transfer_id.clone()))
+                    .collect();
+                closed.sort();
+                let remove_count = closed.len().saturating_sub(200);
+                for (_, id) in closed.into_iter().take(remove_count) {
+                    transfers.remove(&id);
+                }
+            }
         }
         Ok(())
     }

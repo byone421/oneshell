@@ -11,8 +11,10 @@ import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-s
 import { exchangeSftpWorkspace, windowApi } from '@/infrastructure/api/window-api';
 import { restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import { SftpPanel, type SftpPanelHandle } from './SftpPanel';
+import { useI18n } from '@/presentation/i18n';
 
 export function SftpWindow({ sessionId }: { sessionId: string }) {
+  const { t } = useI18n();
   const servers = useServerStore((s) => s.servers);
   const session = useSshStore((s) => s.sessions[sessionId]);
   const [queueHeight, setQueueHeight] = useState(35);
@@ -26,7 +28,7 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
   const { position, setPosition } = useSftpSettings();
   const move = async (next: SftpPosition) => {
     if (next === 'window' || locked || moving || !ready) return;
-    if (useTransferStore.getState().downloads.length) { setError('请先处理待确认或失败的下载，再移动窗口。'); return; }
+    if (useTransferStore.getState().downloads.length) { setError(t('请先处理待确认或失败的下载，再移动窗口。')); return; }
     setMoving(true); setError(null);
     try {
       if (!await panel.current?.prepareClose()) return;
@@ -48,7 +50,7 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
     return () => window.removeEventListener('storage', syncTheme);
   }, []);
   useEffect(() => {
-    if (!isDesktop()) { setError('独立 SFTP 窗口需要桌面版。'); return; }
+    if (!isDesktop()) { setError(t('独立 SFTP 窗口需要桌面版。')); return; }
     let disposed = false;
     const stops: (() => void)[] = [];
     const initialize = async () => {
@@ -78,12 +80,12 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
     const target = event.target;
     if (!(target instanceof Element) || !target.closest('input, textarea, select, [contenteditable="true"]')) event.preventDefault();
   }}>
-    <div className="panel-heading"><span className="panel-title">文件 · {server?.name ?? 'SFTP'}</span><div className="sftp-position" role="group" aria-label="文件面板位置">
-      <button aria-pressed={position === 'right'} disabled={!ready || locked || moving} onClick={() => void move('right')}>右侧</button>
-      <button aria-pressed={position === 'bottom'} disabled={!ready || locked || moving} onClick={() => void move('bottom')}>下方</button>
-      <button aria-pressed={position === 'window'} disabled={!ready || locked || moving} onClick={() => void move('window')}>新窗口</button>
+    <div className="panel-heading"><span className="panel-title">{t('文件')} · {server?.name ?? 'SFTP'}</span><div className="sftp-position" role="group" aria-label={t('文件面板位置')}>
+      <button aria-pressed={position === 'right'} disabled={!ready || locked || moving} onClick={() => void move('right')}>{t('右侧')}</button>
+      <button aria-pressed={position === 'bottom'} disabled={!ready || locked || moving} onClick={() => void move('bottom')}>{t('下方')}</button>
+      <button aria-pressed={position === 'window'} disabled={!ready || locked || moving} onClick={() => void move('window')}>{t('新窗口')}</button>
     </div></div>
-    {error && <p className="sftp-error" role="alert">{error}</p>}
+    {error && <p className="sftp-error" role="alert">{t(error)}</p>}
     {ready && <SftpPanel closeRef={panel} onInteractionLockChange={setLocked} standalone sessionId={sessionId} servers={servers} queueHeight={queueHeight} onQueueHeight={setQueueHeight} />}
   </div>;
 }

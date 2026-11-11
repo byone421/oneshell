@@ -161,8 +161,15 @@ impl SftpManager {
 
     async fn run_transfer(&self, request: &TransferRequest, task: &Task) -> Result<()> {
         if request.direction == Direction::Download {
-            let remote = self.connect(&request.session_id, task.cancel.child_token()).await?;
-            let attrs = remote.client.lstat(&request.remote_path).await.map_err(sftp_error)?.attrs;
+            let remote = self
+                .connect(&request.session_id, task.cancel.child_token())
+                .await?;
+            let attrs = remote
+                .client
+                .lstat(&request.remote_path)
+                .await
+                .map_err(sftp_error)?
+                .attrs;
             if attrs.permissions.unwrap_or(0) & 0o170000 == 0o040000 {
                 return self.download_directory(&remote, request, task).await;
             }
@@ -170,31 +177,85 @@ impl SftpManager {
         self.run_file_transfer(request, task, None).await
     }
 
-    async fn download_directory(&self, remote: &Remote, request: &TransferRequest, task: &Task) -> Result<()> {
+    async fn download_directory(
+        &self,
+        remote: &Remote,
+        request: &TransferRequest,
+        task: &Task,
+    ) -> Result<()> {
         let target = Path::new(&request.local_path);
         fs::create_dir(target).await.map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists { SshError::FileExists } else { io_error(error) }
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                SshError::FileExists
+            } else {
+                io_error(error)
+            }
         })?;
         self.begin(task, 0).await;
         let mut pending = vec![(request.remote_path.clone(), target.to_path_buf())];
         let mut files = Vec::new();
         let mut total = 0u64;
         while let Some((remote_path, local_path)) = pending.pop() {
-            if task.cancel.is_cancelled() || self.cancel.is_cancelled() { return Err(SshError::TransferCancelled); }
-            let attrs = remote.client.lstat(&remote_path).await.map_err(sftp_error)?.attrs;
+            if task.cancel.is_cancelled() || self.cancel.is_cancelled() {
+                return Err(SshError::TransferCancelled);
+            }
+            let attrs = remote
+                .client
+                .lstat(&remote_path)
+                .await
+                .map_err(sftp_error)?
+                .attrs;
             if attrs.permissions.unwrap_or(0) & 0o170000 != 0o040000 {
-                return Err(SshError::InvalidInput("远程目录已发生变化，下载已停止".into()));
+                return Err(SshError::InvalidInput(
+                    "远程目录已发生变化，下载已停止".into(),
+                ));
             }
             let listing = remote.listing(&remote_path).await?;
             if listing.path != remote_path {
-                return Err(SshError::InvalidInput("远程目录路径已发生变化，下载已停止".into()));
+                return Err(SshError::InvalidInput(
+                    "远程目录路径已发生变化，下载已停止".into(),
+                ));
             }
             for entry in listing.files {
                 let name = &entry.name;
                 let lower = name.to_ascii_lowercase();
                 let stem = lower.split('.').next().unwrap_or("");
-                if name.is_empty() || name == "." || name == ".." || name.chars().any(|c| c.is_control() || "<>:\"/\\|?*".contains(c)) || name.ends_with(['.', ' ']) || matches!(stem, "con" | "prn" | "aux" | "nul" | "com1" | "com2" | "com3" | "com4" | "com5" | "com6" | "com7" | "com8" | "com9" | "lpt1" | "lpt2" | "lpt3" | "lpt4" | "lpt5" | "lpt6" | "lpt7" | "lpt8" | "lpt9") {
-                    return Err(SshError::InvalidInput(format!("文件名无法安全保存到本地：{name}")));
+                if name.is_empty()
+                    || name == "."
+                    || name == ".."
+                    || name
+                        .chars()
+                        .any(|c| c.is_control() || "<>:\"/\\|?*".contains(c))
+                    || name.ends_with(['.', ' '])
+                    || matches!(
+                        stem,
+                        "con"
+                            | "prn"
+                            | "aux"
+                            | "nul"
+                            | "com1"
+                            | "com2"
+                            | "com3"
+                            | "com4"
+                            | "com5"
+                            | "com6"
+                            | "com7"
+                            | "com8"
+                            | "com9"
+                            | "lpt1"
+                            | "lpt2"
+                            | "lpt3"
+                            | "lpt4"
+                            | "lpt5"
+                            | "lpt6"
+                            | "lpt7"
+                            | "lpt8"
+                            | "lpt9"
+                    )
+                {
+                    return Err(SshError::InvalidInput(format!(
+                        "文件名无法安全保存到本地：{name}"
+                    )));
                 }
                 let destination = local_path.join(name);
                 match entry.file_type {
@@ -207,22 +268,46 @@ impl SftpManager {
                         total = total.checked_add(size).ok_or(SshError::TransferError)?;
                         files.push((entry.path, destination, size));
                     }
-                    _ => return Err(SshError::InvalidInput(format!("目录包含符号链接或特殊文件，无法下载：{}", entry.path))),
+                    _ => {
+                        return Err(SshError::InvalidInput(format!(
+                            "目录包含符号链接或特殊文件，无法下载：{}",
+                            entry.path
+                        )))
+                    }
                 }
             }
         }
         self.begin(task, total).await;
         let mut completed = 0;
         for (remote_path, destination, size) in files {
-            let child = TransferRequest { local_path: destination.to_string_lossy().into_owned(), remote_path, overwrite: false, resume: false, ..request.clone() };
-            self.run_file_transfer(&child, task, Some((completed, total, size))).await?;
+            let child = TransferRequest {
+                local_path: destination.to_string_lossy().into_owned(),
+                remote_path,
+                overwrite: false,
+                resume: false,
+                ..request.clone()
+            };
+            self.run_file_transfer(&child, task, Some((completed, total, size)))
+                .await?;
             completed += size;
-            self.progress(task, completed, completed, Instant::now(), &mut Instant::now()).await;
+            self.progress(
+                task,
+                completed,
+                completed,
+                Instant::now(),
+                &mut Instant::now(),
+            )
+            .await;
         }
         Ok(())
     }
 
-    async fn run_file_transfer(&self, request: &TransferRequest, task: &Task, directory_progress: Option<(u64, u64, u64)>) -> Result<()> {
+    async fn run_file_transfer(
+        &self,
+        request: &TransferRequest,
+        task: &Task,
+        directory_progress: Option<(u64, u64, u64)>,
+    ) -> Result<()> {
         let remote = self
             .connect(&request.session_id, task.cancel.child_token())
             .await
@@ -279,7 +364,11 @@ impl SftpManager {
                     }
                 }
                 let mut attributes = FileAttributes::empty();
-                attributes.permissions = Some(if preserved_permissions.is_some() { 0o600 } else { 0o666 });
+                attributes.permissions = Some(if preserved_permissions.is_some() {
+                    0o600
+                } else {
+                    0o666
+                });
                 let handle = remote
                     .client
                     .open(
@@ -329,7 +418,9 @@ impl SftpManager {
                     ));
                 }
                 if directory_progress.is_some_and(|(_, _, size)| attrs.size != Some(size)) {
-                    return Err(SshError::InvalidInput("远程文件大小已发生变化，下载已停止".into()));
+                    return Err(SshError::InvalidInput(
+                        "远程文件大小已发生变化，下载已停止".into(),
+                    ));
                 }
                 check_local_target(local, request.overwrite || request.resume).await?;
                 let handle = remote
@@ -350,8 +441,14 @@ impl SftpManager {
                     .await
                     .map_err(io_error)?;
                 created = true;
-                self.begin(task, directory_progress.map_or(attrs.size.ok_or(SshError::TransferError)?, |(_, total, _)| total))
-                    .await;
+                self.begin(
+                    task,
+                    directory_progress.map_or(
+                        attrs.size.ok_or(SshError::TransferError)?,
+                        |(_, total, _)| total,
+                    ),
+                )
+                .await;
                 let started = Instant::now();
                 let mut last = Instant::now();
                 let mut offset = 0;
@@ -364,7 +461,8 @@ impl SftpManager {
                             target.write_all(&data.data).await.map_err(io_error)?;
                             offset += data.data.len() as u64;
                             let base = directory_progress.map_or(0, |(base, _, _)| base);
-                            self.progress(task, base + offset, base, started, &mut last).await;
+                            self.progress(task, base + offset, base, started, &mut last)
+                                .await;
                         }
                         Err(Error::Status(s)) if s.status_code == StatusCode::Eof => break,
                         Ok(_) => return Err(SshError::TransferError),

@@ -220,7 +220,11 @@ impl russh_sftp::server::Handler for FsHandler {
         attrs: FileAttributes,
     ) -> std::result::Result<Handle, StatusCode> {
         if flags.contains(OpenFlags::CREATE) {
-            self.state.open_modes.lock().unwrap().push(attrs.permissions);
+            self.state
+                .open_modes
+                .lock()
+                .unwrap()
+                .push(attrs.permissions);
         }
         let file = std::fs::OpenOptions::new()
             .read(flags.contains(OpenFlags::READ))
@@ -532,10 +536,19 @@ async fn download_directory_preserves_tree_and_existing_target() {
     let target = local.path().join("tree");
     let request = fixture.request(Direction::Download, &target, "/tree");
     let transfer = fixture.manager.transfer(request.clone()).await.unwrap();
-    assert_eq!(fixture.wait(&transfer.transfer_id).await.status, TransferStatus::Completed);
-    assert_eq!(std::fs::read(target.join("nested").join("file.txt")).unwrap(), b"contents");
+    assert_eq!(
+        fixture.wait(&transfer.transfer_id).await.status,
+        TransferStatus::Completed
+    );
+    assert_eq!(
+        std::fs::read(target.join("nested").join("file.txt")).unwrap(),
+        b"contents"
+    );
     assert!(target.join("empty").is_dir());
-    assert!(matches!(fixture.manager.transfer(request).await, Err(SshError::FileExists)));
+    assert!(matches!(
+        fixture.manager.transfer(request).await,
+        Err(SshError::FileExists)
+    ));
     fixture.stop().await;
 }
 
@@ -1290,6 +1303,38 @@ async fn restart_reconciles_unfinished_persisted_transfers() {
     let records = restarted.list_transfers().await.unwrap();
     assert_eq!(records[0].status, TransferStatus::Failed);
     assert!(records[0].error.as_deref().unwrap().contains("上次退出"));
+}
+
+#[tokio::test]
+async fn live_queue_persists_outcomes_and_bounds_memory_without_losing_audit_history() {
+    let fixture = Fixture::start().await;
+    let history = SessionTransferHistory::new(fixture.sessions.clone(), fixture.db.clone());
+    for index in 0..205 {
+        history
+            .save_transfer(&Transfer {
+                transfer_id: format!("audit-{index}"),
+                session_id: "session".into(),
+                server_id: "server".into(),
+                direction: Direction::Upload,
+                file_name: "file".into(),
+                total_bytes: 1,
+                transferred_bytes: 1,
+                progress: 100.0,
+                speed: 0.0,
+                status: TransferStatus::Completed,
+                error: None,
+                updated_at: index,
+                upload_batch_id: None,
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(history.list_transfers().await.unwrap().len(), 200);
+    assert_eq!(fixture.db.list_transfers().await.unwrap().len(), 100);
+    fixture.sessions.disconnect("session").await.unwrap();
+    assert!(history.list_transfers().await.unwrap().is_empty());
+    assert_eq!(fixture.db.list_transfers().await.unwrap().len(), 100);
+    fixture.stop().await;
 }
 
 #[tokio::test]

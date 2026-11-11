@@ -8,6 +8,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "package:windows": "tauri build --target x86_64-pc-windows-msvc --bundles nsis -- --locked",
+    "package:mac:arm64": "tauri build --target aarch64-apple-darwin --bundles dmg -- --locked",
+    "package:mac:x64": "tauri build --target x86_64-apple-darwin --bundles dmg -- --locked",
     "tauri": "tauri"
   },
   "dependencies": {

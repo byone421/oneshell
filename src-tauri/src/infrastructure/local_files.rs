@@ -247,6 +247,47 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn unicode_paths_support_listing_scanning_and_rename() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("OneShell 中文 空格");
+        let folder = home.join("上传 目录");
+        tokio::fs::create_dir_all(&folder).await.unwrap();
+        let file = folder.join("你好 world.txt");
+        tokio::fs::write(&file, "中文内容").await.unwrap();
+        let filesystem = NativeLocalFiles { home };
+        let listing = filesystem.list(None).await.unwrap();
+        assert_eq!(listing.files[0].name, "上传 目录");
+        let listing = filesystem.list(Some(&listing.files[0].path)).await.unwrap();
+        assert_eq!(listing.files[0].name, "你好 world.txt");
+        assert_eq!(
+            Path::new(listing.parent.as_ref().unwrap()),
+            Path::new(&text(&tokio::fs::canonicalize(&filesystem.home).await.unwrap()).unwrap())
+        );
+        let source = filesystem
+            .scan(folder.to_str().unwrap(), Arc::new(AtomicBool::new(false)))
+            .await
+            .unwrap();
+        assert_eq!(source.files[0].relative_path, "上传 目录/你好 world.txt");
+        assert_eq!(
+            filesystem
+                .read_text(&source.files[0].local_path)
+                .await
+                .unwrap()
+                .0,
+            "中文内容"
+        );
+        filesystem
+            .rename(file.to_str().unwrap(), "重命名 file.txt")
+            .await
+            .unwrap();
+        let renamed = folder.join("重命名 file.txt");
+        assert!(renamed.is_file());
+        filesystem.remove(renamed.to_str().unwrap()).await.unwrap();
+        assert!(!renamed.exists());
+        assert!(filesystem.list(Some("relative/path")).await.is_err());
+    }
+
+    #[tokio::test]
     async fn local_text_edit_limit_and_file_actions() {
         let temp = tempfile::tempdir().unwrap();
         let filesystem = NativeLocalFiles {

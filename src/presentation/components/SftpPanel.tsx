@@ -19,6 +19,7 @@ import { FileSortButton } from './FileSortButton';
 import { DirectoryTabs } from './DirectoryTabs';
 import { snapshotSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import { useRemoteDirectoryStore } from '@/presentation/stores/remote-directory-store';
+import { useI18n } from '@/presentation/i18n';
 
 type Dialog = { kind: 'mkdir' | 'rename' | 'delete'; files: RemoteFile[] } | { kind: 'upload'; localPaths: string[]; target: string } | { kind: 'download'; requests: TransferRequest[] };
 type InlineEditor = { file: RemoteFile; original: string; draft: string; fingerprint: string; lineEnding: '\n' | '\r\n'; conflict: boolean };
@@ -40,6 +41,7 @@ const statusText = { queued: '排队中', running: '传输中', completed: '已�
 export interface SftpPanelHandle { prepareClose: () => Promise<boolean>; resume: () => void }
 
 export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, standalone = false, onInteractionLockChange, closeRef }: { closeRef?: Ref<SftpPanelHandle>; onInteractionLockChange?: (locked: boolean) => void; sessionId: string | null; servers: Server[]; queueHeight: number; onQueueHeight: (height: number) => void; standalone?: boolean }) {
+  const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
   const browsersRef = useRef<HTMLDivElement>(null);
   const [localLocked, setLocalLocked] = useState(false);
@@ -368,56 +370,56 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
   return <div ref={panelRef} inert={closing} className="sftp-panel" onClick={() => menu && setMenu(null)}>
     <div ref={browsersRef} className="sftp-browsers" style={{ '--local-width': `${localWidth}fr`, '--remote-width': `${100 - localWidth}fr` } as CSSProperties}>
     <LocalFileBrowser onLockChange={setLocalLocked} sessionId={sessionId} initialPath={server?.sftpLocalPath ?? undefined} tabsLocked={closing || Boolean(dialog || permissionDialog || editor || externalEditor || editNotice || confirmDiscard)} canUpload={Boolean(browserId && isConnected && !busy && !loading)} onUpload={(paths) => void upload(paths)} />
-    <div className="sftp-browser-resizer" role="separator" tabIndex={0} aria-label="调整本地和远程文件区域宽度" aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(localWidth)}
+    <div className="sftp-browser-resizer" role="separator" tabIndex={0} aria-label={t('调整本地和远程文件区域宽度')} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(localWidth)}
       onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId); }}
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeBrowsers(e.clientX); }}
       onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
       onKeyDown={(e) => { if (['ArrowLeft', 'ArrowRight', 'Home'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); setLocalWidth(e.key === 'Home' ? 50 : Math.max(0, Math.min(100, localWidth + (e.key === 'ArrowRight' ? 5 : -5)))); } }} />
-    <div className={`sftp-browser ${dropTarget === path ? 'upload-drop-target' : ''}`} aria-label="远程文件"
+    <div className={`sftp-browser ${dropTarget === path ? 'upload-drop-target' : ''}`} aria-label={t('远程文件')}
       onDragOver={(event) => { if (event.dataTransfer.types.includes(localDragType) && browserId && !busy) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; setDropTarget(path); } }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget instanceof Node ? event.relatedTarget : null)) setDropTarget(null); }}
       onDrop={(event) => drop(event, path)}>
-    <div className="sftp-session file-pane-heading"><span className={`status-dot ${isConnected ? 'connected' : ''}`} /><strong title={server?.name}>远程 · {sessionId ? server?.name ?? 'SSH' : '未选择终端'}</strong>
-      {isConnected && <DirectoryTabs label="远程" tabs={tabs} activeId={activeTabId} disabled={!browserId || interactionLocked}
+    <div className="sftp-session file-pane-heading"><span className={`status-dot ${isConnected ? 'connected' : ''}`} /><strong title={server?.name}>{t('远程')} · {sessionId ? server?.name ?? 'SSH' : t('未选择终端')}</strong>
+      {isConnected && <DirectoryTabs label={t('远程')} tabs={tabs} activeId={activeTabId} disabled={!browserId || interactionLocked}
         onSelect={(id) => { if (id !== activeTabId) changeTab(() => useRemoteDirectoryStore.getState().activateTab(id)); }}
         onAdd={() => changeTab(() => useRemoteDirectoryStore.getState().addTab())}
         onClose={(id) => { if (id === activeTabId) changeTab(() => useRemoteDirectoryStore.getState().closeTab(id)); else if (!interactionLocked) useRemoteDirectoryStore.getState().closeTab(id); }} />}
-      <span className="sftp-session-status">{isConnected ? '已连接' : sessionId ? '未连接' : '—'}</span>{sessionId && <small title={sessionId}>{sessionId.slice(0, 8)}</small>}
+      <span className="sftp-session-status">{t(isConnected ? '已连接' : sessionId ? '未连接' : '—')}</span>{sessionId && <small title={sessionId}>{sessionId.slice(0, 8)}</small>}
     </div>
-    {!isConnected ? <p className="sftp-empty">{!sessionId ? '请选择终端标签，文件面板将跟随当前终端。' : isDesktop() ? '当前终端的 SSH 未连接，请先连接或重连。' : 'SFTP 文件管理需要桌面版。'}</p> : <>
+    {!isConnected ? <p className="sftp-empty">{t(!sessionId ? '请选择终端标签，文件面板将跟随当前终端。' : isDesktop() ? '当前终端的 SSH 未连接，请先连接或重连。' : 'SFTP 文件管理需要桌面版。')}</p> : <>
       <form className="sftp-path" onSubmit={(e) => { e.preventDefault(); if (!busy) void navigate(pathInput); }}>
-        <button type="button" className="icon-button" title="上级目录" aria-label="上级目录" disabled={!browserId || busy || loading || path === '/'} onClick={() => void navigate(parentPath(path))}><ArrowUp size={15} /></button>
-        <input aria-label="远程路径" value={pathInput} placeholder="/" onChange={(e) => setPathInput(e.target.value)} disabled={!browserId || busy} />
-        <button type="button" className="icon-button" title="刷新" aria-label="刷新" disabled={!browserId || busy || loading} onClick={() => void navigate(path)}><RefreshCw size={14} className={loading ? 'sftp-spinning' : ''} /></button>
+        <button type="button" className="icon-button" title={t('上级目录')} aria-label={t('上级目录')} disabled={!browserId || busy || loading || path === '/'} onClick={() => void navigate(parentPath(path))}><ArrowUp size={15} /></button>
+        <input aria-label={t('远程路径')} value={pathInput} placeholder="/" onChange={(e) => setPathInput(e.target.value)} disabled={!browserId || busy} />
+        <button type="button" className="icon-button" title={t('刷新')} aria-label={t('刷新')} disabled={!browserId || busy || loading} onClick={() => void navigate(path)}><RefreshCw size={14} className={loading ? 'sftp-spinning' : ''} /></button>
       </form>
       <div className="sftp-toolbar">
-        <button className="icon-button" title="新建目录" aria-label="新建目录" disabled={!browserId || busy || loading} onClick={() => action('mkdir')}><FolderPlus size={15} /></button>
-        <span className="toolbar-spacer" /><small>{files.length} 项</small>
-        <button className="icon-button" title="下载选中项到本地目录" aria-label="下载选中文件" disabled={!chosen.length || chosen.some((file) => !['file', 'directory'].includes(file.fileType)) || !localPath || localLoading || busy || loading || !browserId} onClick={() => download(chosen)}><Download size={15} /></button>
-        <button className="icon-button" title="重命名" aria-label="重命名" disabled={chosen.length !== 1 || busy} onClick={() => action('rename')}><Pencil size={14} /></button>
-        <button className="icon-button" title="删除选中项" aria-label="删除选中项" disabled={!chosen.length || busy} onClick={() => action('delete')}><Trash2 size={14} /></button>
+        <button className="icon-button" title={t('新建目录')} aria-label={t('新建目录')} disabled={!browserId || busy || loading} onClick={() => action('mkdir')}><FolderPlus size={15} /></button>
+        <span className="toolbar-spacer" /><small>{files.length} {t('项')}</small>
+        <button className="icon-button" title={t('下载选中项到本地目录')} aria-label={t('下载选中文件')} disabled={!chosen.length || chosen.some((file) => !['file', 'directory'].includes(file.fileType)) || !localPath || localLoading || busy || loading || !browserId} onClick={() => download(chosen)}><Download size={15} /></button>
+        <button className="icon-button" title={t('重命名')} aria-label={t('重命名')} disabled={chosen.length !== 1 || busy} onClick={() => action('rename')}><Pencil size={14} /></button>
+        <button className="icon-button" title={t('删除选中项')} aria-label={t('删除选中项')} disabled={!chosen.length || busy} onClick={() => action('delete')}><Trash2 size={14} /></button>
       </div>
       <div ref={remoteList} onScroll={(event) => remote.patch({ scrollTop: event.currentTarget.scrollTop })} className="sftp-files" aria-busy={loading}>
-        <table aria-label="远程文件列表"><thead><tr>{([{ column: 'name', label: '名称' }, { column: 'size', label: '大小' }, { column: 'type', label: '类型' }, { column: 'modified', label: '修改时间' }, { column: 'permissions', label: '权限' }, { column: 'owner', label: '所有者' }] as const).map(({ column, label }) => <th key={column} aria-sort={sort?.column === column ? sort.direction : undefined}><FileSortButton column={column} label={label} sort={sort} onSort={changeSort} /></th>)}</tr></thead><tbody>
+        <table aria-label={t('远程文件列表')}><thead><tr>{([{ column: 'name', label: '名称' }, { column: 'size', label: '大小' }, { column: 'type', label: '类型' }, { column: 'modified', label: '修改时间' }, { column: 'permissions', label: '权限' }, { column: 'owner', label: '所有者' }] as const).map(({ column, label }) => <th key={column} aria-sort={sort?.column === column ? sort.direction : undefined}><FileSortButton column={column} label={t(label)} sort={sort} onSort={changeSort} /></th>)}</tr></thead><tbody>
           {sortFiles(files, sort).map((file) => <tr key={file.path} className={`${selected.includes(file.path) ? 'selected' : ''} ${dropTarget === file.path ? 'upload-drop-target' : ''}`} aria-selected={selected.includes(file.path)}
             onDragOver={(event) => { if (file.fileType === 'directory' && event.dataTransfer.types.includes(localDragType) && browserId && !busy) { event.preventDefault(); event.stopPropagation(); setDropTarget(file.path); } }}
             onDrop={(event) => { if (file.fileType === 'directory') drop(event, file.path); }}
             onClick={() => toggle(file.path)}
             onDoubleClick={() => { if (!busy && !loading && (file.isDirectory || file.fileType === 'symlink')) void navigate(file.path); }}
             onContextMenu={(e) => { e.preventDefault(); const items = selected.includes(file.path) ? chosen : [file]; setSelected(items.map((f) => f.path)); setMenu({ x: Math.max(8, Math.min(e.clientX, window.innerWidth - 168)), y: Math.max(8, Math.min(e.clientY, window.innerHeight - 320)), files: items }); }}>
-            <td title={`${file.name}\n修改时间：${modified(file.modifiedAt)}`}><div className="sftp-file-name"><input type="checkbox" aria-label={`选择 ${file.name}`} checked={selected.includes(file.path)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onChange={() => toggle(file.path)} />
+            <td title={`${file.name}\n${t('修改时间')}：${modified(file.modifiedAt)}`}><div className="sftp-file-name"><input type="checkbox" aria-label={`${t('选择')} ${file.name}`} checked={selected.includes(file.path)} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onChange={() => toggle(file.path)} />
               {file.isDirectory ? <Folder size={15} /> : file.fileType === 'symlink' ? <Link size={14} /> : <File size={14} />}
               <button onClick={(e) => { e.stopPropagation(); toggle(file.path); }} onKeyDown={(e) => { if (e.key === 'Enter' && !busy && (file.isDirectory || file.fileType === 'symlink')) void navigate(file.path); }}>{file.name}</button></div></td>
-            <td>{file.isDirectory ? '—' : formatBytes(file.size)}</td><td>{formatFileType(file.fileType)}</td><td>{modified(file.modifiedAt)}</td><td className="sftp-permissions">{formatPermissions(file)}</td><td>{file.ownerName ?? '未知'}</td>
+            <td>{file.isDirectory ? '—' : formatBytes(file.size)}</td><td>{t(formatFileType(file.fileType))}</td><td>{modified(file.modifiedAt)}</td><td className="sftp-permissions">{formatPermissions(file)}</td><td>{file.ownerName ?? t('未知')}</td>
           </tr>)}
         </tbody></table>
-        {!files.length && <p className="sftp-empty">{loading ? '读取目录中…' : browserId ? '空目录' : 'SFTP 尚未连接'}</p>}
-        {!browserId && !loading && <button className="secondary-button" onClick={() => setRetry((value) => value + 1)}>重试</button>}
+        {!files.length && <p className="sftp-empty">{t(loading ? '读取目录中…' : browserId ? '空目录' : 'SFTP 尚未连接')}</p>}
+        {!browserId && !loading && <button className="secondary-button" onClick={() => setRetry((value) => value + 1)}>{t('重试')}</button>}
       </div>
-      {chosen.length === 1 && <button className="sftp-selection" title="文件属性" onClick={() => void inspect(chosen[0])}><Info size={13} /><span>{chosen[0].name} · {modified(chosen[0].modifiedAt)}</span></button>}
-      {properties && <dl className="sftp-properties"><dt>路径</dt><dd>{properties.path}</dd><dt>类型</dt><dd>{{ file: '文件', directory: '目录', symlink: '符号链接', unknown: '特殊 / 未知' }[properties.fileType]}</dd><dt>大小</dt><dd>{formatBytes(properties.size)}</dd><dt>权限</dt><dd>{formatPermissions(properties)}</dd><dt>修改时间</dt><dd>{modified(properties.modifiedAt)}</dd></dl>}
+      {chosen.length === 1 && <button className="sftp-selection" title={t('文件属性')} onClick={() => void inspect(chosen[0])}><Info size={13} /><span>{chosen[0].name} · {modified(chosen[0].modifiedAt)}</span></button>}
+      {properties && <dl className="sftp-properties"><dt>{t('路径')}</dt><dd>{properties.path}</dd><dt>{t('类型')}</dt><dd>{t({ file: '文件', directory: '目录', symlink: '符号链接', unknown: '特殊 / 未知' }[properties.fileType])}</dd><dt>{t('大小')}</dt><dd>{formatBytes(properties.size)}</dd><dt>{t('权限')}</dt><dd>{formatPermissions(properties)}</dd><dt>{t('修改时间')}</dt><dd>{modified(properties.modifiedAt)}</dd></dl>}
     </>}
-    {error && <p className="sftp-error" role="alert">{error}{remote.error && <button onClick={() => void navigate(path, true)}>重试</button>}</p>}
+    {error && <p className="sftp-error" role="alert">{t(error)}{remote.error && <button onClick={() => void navigate(path, true)}>{t('重试')}</button>}</p>}
     </div>
     </div>
     {queueVisible && <div className="sftp-queue-resizer" role="separator" tabIndex={0} aria-label="调整传输队列高度" aria-orientation="horizontal" aria-valuemin={15} aria-valuemax={70} aria-valuenow={Math.round(queueHeight)}
@@ -425,66 +427,66 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeQueue(e.clientY); }}
       onPointerUp={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId); }}
       onKeyDown={(e) => { if (['ArrowUp', 'ArrowDown', 'Home'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); onQueueHeight(e.key === 'Home' ? 35 : Math.max(15, Math.min(70, queueHeight + (e.key === 'ArrowUp' ? 5 : -5)))); } }} />}
-    <section className={`sftp-transfers ${queueVisible ? '' : 'collapsed'}`} style={queueVisible ? { flexBasis: `${queueHeight}%` } : undefined} aria-label="传输队列"><div className="sftp-queue-heading"><strong>传输队列</strong><span className="sftp-queue-actions"><small>{batches.flatMap((b) => b.roots).filter((r) => uploadActive(r.status)).length + activeTransfers.filter((t) => t.status !== 'failed').length} 项进行中</small><button className="icon-button" title={queueVisible ? '隐藏传输队列' : '显示传输队列'} aria-label={queueVisible ? '隐藏传输队列' : '显示传输队列'} aria-expanded={queueVisible} onClick={() => setQueueVisible((visible) => !visible)}>{queueVisible ? <ChevronDown size={15} /> : <ChevronUp size={15} />}</button></span></div>
+    <section className={`sftp-transfers ${queueVisible ? '' : 'collapsed'}`} style={queueVisible ? { flexBasis: `${queueHeight}%` } : undefined} aria-label={t('传输队列')}><div className="sftp-queue-heading"><strong>{t('传输队列')}</strong><span className="sftp-queue-actions"><small>{batches.flatMap((b) => b.roots).filter((r) => uploadActive(r.status)).length + activeTransfers.filter((t) => t.status !== 'failed').length} {t('项进行中')}</small><button className="icon-button" title={t(queueVisible ? '隐藏传输队列' : '显示传输队列')} aria-label={t(queueVisible ? '隐藏传输队列' : '显示传输队列')} aria-expanded={queueVisible} onClick={() => setQueueVisible((visible) => !visible)}>{queueVisible ? <ChevronDown size={15} /> : <ChevronUp size={15} />}</button></span></div>
       {queueVisible && <>
-      {!activeTransfers.length && !downloads.length && !batches.some((batch) => batch.roots.some((root) => uploadActive(root.status))) && <p className="sftp-empty">暂无传输任务</p>}
+      {!activeTransfers.length && !downloads.length && !batches.some((batch) => batch.roots.some((root) => uploadActive(root.status))) && <p className="sftp-empty">{t('暂无传输任务')}</p>}
       {downloads.map((item) => <div className="sftp-transfer" key={item.id}>
-        <div className="sftp-transfer-title"><Download size={13} /><span title={item.request.localPath}>{item.request.remotePath.split('/').at(-1)}</span><small>{item.status === 'awaitingConfirmation' ? '待确认覆盖' : item.status === 'starting' ? '提交中' : '失败'}</small></div>
+        <div className="sftp-transfer-title"><Download size={13} /><span title={item.request.localPath}>{item.request.remotePath.split('/').at(-1)}</span><small>{t(item.status === 'awaitingConfirmation' ? '待确认覆盖' : item.status === 'starting' ? '提交中' : '失败')}</small></div>
         <div className="sftp-transfer-detail"><span>{item.request.localPath}</span><span title={item.request.sessionId}>{sessions[item.request.sessionId] ? servers.find((server) => server.id === sessions[item.request.sessionId].serverId)?.name ?? 'SSH' : 'SSH'} · {item.request.sessionId.slice(0, 8)}</span></div>
-        {item.error && <p className="sftp-error">{item.error}</p>}
-        {item.status === 'failed' && <button className="secondary-button" onClick={() => useTransferStore.getState().skipDownload(item.id)}>移除</button>}
+        {item.error && <p className="sftp-error">{t(item.error)}</p>}
+        {item.status === 'failed' && <button className="secondary-button" onClick={() => useTransferStore.getState().skipDownload(item.id)}>{t('移除')}</button>}
       </div>)}
       <UploadQueue servers={servers} />
-      {activeTransfers.map((t) => <div className={`sftp-transfer ${t.status}`} key={t.transferId}>
-        <div className="sftp-transfer-title">{t.direction === 'upload' ? <Upload size={13} /> : <Download size={13} />}<span title={t.fileName}>{t.fileName}</span><small>{statusText[t.status]}</small>{(t.status === 'queued' || t.status === 'running') && <button className="icon-button" title="取消传输" aria-label={`取消传输 ${t.fileName}`} onClick={() => void sftp.cancel(t.transferId).catch(report)}><X size={13} /></button>}</div>
-        <progress max={100} value={t.progress} aria-label={`${t.fileName} 传输进度`} />
-        <div className="sftp-transfer-detail"><span>{formatBytes(t.transferredBytes)} / {formatBytes(t.totalBytes)}</span><span>{t.status === 'running' ? `${formatBytes(Math.round(t.speed))}/s` : servers.find((s) => s.id === t.serverId)?.name ?? 'SSH'}</span></div>
-        {t.error && <p className="sftp-error">{t.error}</p>}
+      {activeTransfers.map((transfer) => <div className={`sftp-transfer ${transfer.status}`} key={transfer.transferId}>
+        <div className="sftp-transfer-title">{transfer.direction === 'upload' ? <Upload size={13} /> : <Download size={13} />}<span title={transfer.fileName}>{transfer.fileName}</span><small>{t(statusText[transfer.status])}</small>{(transfer.status === 'queued' || transfer.status === 'running') && <button className="icon-button" title={t('取消传输')} aria-label={`${t('取消传输')} ${transfer.fileName}`} onClick={() => void sftp.cancel(transfer.transferId).catch(report)}><X size={13} /></button>}</div>
+        <progress max={100} value={transfer.progress} aria-label={`${transfer.fileName} ${t('传输进度')}`} />
+        <div className="sftp-transfer-detail"><span>{formatBytes(transfer.transferredBytes)} / {formatBytes(transfer.totalBytes)}</span><span>{transfer.status === 'running' ? `${formatBytes(Math.round(transfer.speed))}/s` : servers.find((s) => s.id === transfer.serverId)?.name ?? 'SSH'}</span></div>
+        {transfer.error && <p className="sftp-error">{t(transfer.error)}</p>}
       </div>)}
       </>}
     </section>
     {menu && !interactionLocked && createPortal(<div className="sftp-context" role="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') setMenu(null); }}>
-      {menu.files.length === 1 && menu.files[0].isDirectory && <button role="menuitem" disabled={busy} onClick={() => { const path = menu.files[0].path; changeTab(() => useRemoteDirectoryStore.getState().addTab(path)); }}><Folder size={14} />在新页签打开</button>}
-      <button role="menuitem" disabled={busy || localLoading || !localPath || menu.files.some((file) => !['file', 'directory'].includes(file.fileType))} onClick={() => download(menu.files)}><Download size={14} />下载</button>
-      <button role="menuitem" disabled={menu.files.length !== 1} onClick={() => { const path = menu.files[0].path; setMenu(null); void navigator.clipboard.writeText(path).catch(report); }}><Copy size={14} />复制路径</button>
-      <button role="menuitem" disabled={busy || menu.files.length !== 1 || menu.files[0].fileType !== 'file' || Boolean(externalEditor)} onClick={() => void openInlineEditor(menu.files[0])}><Pencil size={14} />内置编辑</button>
-      <button role="menuitem" disabled={busy || menu.files.length !== 1 || menu.files[0].fileType !== 'file' || Boolean(externalEditor)} onClick={() => void openSystemEditor(menu.files[0])}><File size={14} />系统编辑</button>
-      <button role="menuitem" disabled={busy || menu.files.length !== 1} onClick={() => action('rename', menu.files)}><Pencil size={14} />重命名</button>
-      <button role="menuitem" disabled={busy} onClick={() => action('delete', menu.files)}><Trash2 size={14} />删除</button>
-      <button role="menuitem" disabled={busy || menu.files.length !== 1 || !['file', 'directory'].includes(menu.files[0].fileType)} onClick={() => void openPermissionDialog(menu.files[0])}><KeyRound size={14} />更改权限</button>
-      <button role="menuitem" disabled={menu.files.length !== 1} onClick={() => void inspect(menu.files[0])}><Info size={14} />属性</button>
+      {menu.files.length === 1 && menu.files[0].isDirectory && <button role="menuitem" disabled={busy} onClick={() => { const path = menu.files[0].path; changeTab(() => useRemoteDirectoryStore.getState().addTab(path)); }}><Folder size={14} />{t('在新页签打开')}</button>}
+      <button role="menuitem" disabled={busy || localLoading || !localPath || menu.files.some((file) => !['file', 'directory'].includes(file.fileType))} onClick={() => download(menu.files)}><Download size={14} />{t('下载')}</button>
+      <button role="menuitem" disabled={menu.files.length !== 1} onClick={() => { const path = menu.files[0].path; setMenu(null); void navigator.clipboard.writeText(path).catch(report); }}><Copy size={14} />{t('复制路径')}</button>
+      <button role="menuitem" disabled={busy || menu.files.length !== 1 || menu.files[0].fileType !== 'file' || Boolean(externalEditor)} onClick={() => void openInlineEditor(menu.files[0])}><Pencil size={14} />{t('内置编辑')}</button>
+      <button role="menuitem" disabled={busy || menu.files.length !== 1 || menu.files[0].fileType !== 'file' || Boolean(externalEditor)} onClick={() => void openSystemEditor(menu.files[0])}><File size={14} />{t('系统编辑')}</button>
+      <button role="menuitem" disabled={busy || menu.files.length !== 1} onClick={() => action('rename', menu.files)}><Pencil size={14} />{t('重命名')}</button>
+      <button role="menuitem" disabled={busy} onClick={() => action('delete', menu.files)}><Trash2 size={14} />{t('删除')}</button>
+      <button role="menuitem" disabled={busy || menu.files.length !== 1 || !['file', 'directory'].includes(menu.files[0].fileType)} onClick={() => void openPermissionDialog(menu.files[0])}><KeyRound size={14} />{t('更改权限')}</button>
+      <button role="menuitem" disabled={menu.files.length !== 1} onClick={() => void inspect(menu.files[0])}><Info size={14} />{t('属性')}</button>
     </div>, document.querySelector('.app-shell') ?? document.body)}
     {permissionDialog && createPortal(<div className="modal-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-dialog permission-dialog" role="dialog" aria-modal="true" aria-labelledby="permission-dialog-title">
-      <h2 id="permission-dialog-title">更改权限</h2>
-      <label className="permission-mode-field">文件/文件夹权限(P):<input aria-label="八进制权限" inputMode="numeric" maxLength={3} pattern="[0-7]{3}" value={permissionDialog.mode} onChange={(e) => setPermissionDialog({ ...permissionDialog, mode: e.target.value.replace(/[^0-7]/gu, '').slice(0, 3) })} /></label>
-      <div className="permission-groups">{permissionGroups.map((group) => <fieldset key={group.label}><legend>{group.label}</legend>{group.bits.map(({ label, bit }) => <label key={bit}><input type="checkbox" checked={parsePermissionText(permissionDialog.mode) !== null && (parsePermissionText(permissionDialog.mode)! & bit) !== 0} disabled={busy || parsePermissionText(permissionDialog.mode) === null} onChange={(e) => togglePermission(bit, e.target.checked)} />{label}</label>)}</fieldset>)}</div>
-      <label className="permission-recursive"><input type="checkbox" checked={permissionDialog.recursive} disabled={busy || permissionDialog.file.fileType !== 'directory'} onChange={(e) => setPermissionDialog({ ...permissionDialog, recursive: e.target.checked })} />包括子目录</label>
-      <p>此命令仅在部分 Unix 主机中适用。</p>
-      {error && <p className="sftp-error" role="alert">{error}</p>}
-      <div className="dialog-footer"><button type="button" className="secondary-button" disabled={busy} onClick={() => setPermissionDialog(null)}>取消</button><button type="button" className="primary-button" disabled={busy || parsePermissionText(permissionDialog.mode) === null} onClick={() => void savePermissions()}>{busy ? '处理中…' : '确定'}</button></div>
+      <h2 id="permission-dialog-title">{t('更改权限')}</h2>
+      <label className="permission-mode-field">{t('文件/文件夹权限(P)')}<input aria-label={t('八进制权限')} inputMode="numeric" maxLength={3} pattern="[0-7]{3}" value={permissionDialog.mode} onChange={(e) => setPermissionDialog({ ...permissionDialog, mode: e.target.value.replace(/[^0-7]/gu, '').slice(0, 3) })} /></label>
+      <div className="permission-groups">{permissionGroups.map((group) => <fieldset key={group.label}><legend>{t(group.label)}</legend>{group.bits.map(({ label, bit }) => <label key={bit}><input type="checkbox" checked={parsePermissionText(permissionDialog.mode) !== null && (parsePermissionText(permissionDialog.mode)! & bit) !== 0} disabled={busy || parsePermissionText(permissionDialog.mode) === null} onChange={(e) => togglePermission(bit, e.target.checked)} />{t(label)}</label>)}</fieldset>)}</div>
+      <label className="permission-recursive"><input type="checkbox" checked={permissionDialog.recursive} disabled={busy || permissionDialog.file.fileType !== 'directory'} onChange={(e) => setPermissionDialog({ ...permissionDialog, recursive: e.target.checked })} />{t('包括子目录')}</label>
+      <p>{t('此命令仅在部分 Unix 主机中适用。')}</p>
+      {error && <p className="sftp-error" role="alert">{t(error)}</p>}
+      <div className="dialog-footer"><button type="button" className="secondary-button" disabled={busy} onClick={() => setPermissionDialog(null)}>{t('取消')}</button><button type="button" className="primary-button" disabled={busy || parsePermissionText(permissionDialog.mode) === null} onClick={() => void savePermissions()}>{t(busy ? '处理中…' : '确定')}</button></div>
     </section></div>, document.querySelector('.app-shell') ?? document.body)}
     {editor && createPortal(<div className="modal-backdrop sftp-editor-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-editor" role="dialog" aria-modal="true" aria-labelledby="sftp-editor-title">
-      <header><div><h2 id="sftp-editor-title">编辑 · {editor.file.name}</h2><small>{editor.file.path}</small></div><button type="button" className="icon-button" aria-label="关闭编辑器" onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>×</button></header>
-      <textarea autoFocus aria-label="文件内容" spellCheck={false} value={editor.draft} onChange={(e) => setEditor({ ...editor, draft: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); if (editor.draft !== editor.original) setConfirmDiscard('inline'); else setEditor(null); } }} />
-      {editor.conflict && <div className="sftp-edit-conflict" role="alert"><p>远程文件已被其他人修改。重新加载会丢弃当前草稿；覆盖会替换远程版本。</p><button type="button" disabled={busy} onClick={() => void reloadInline()}>重新加载</button><button type="button" disabled={busy} onClick={() => void saveInline(true)}>覆盖保存</button><button type="button" onClick={() => setEditor({ ...editor, conflict: false })}>取消</button></div>}
-      {error && <p className="sftp-error" role="alert">{error}</p>}
-      <footer className="dialog-footer"><span>{new TextEncoder().encode(serializedDraft(editor)).length.toLocaleString()} / 2,097,152 字节</span><button type="button" className="secondary-button" disabled={busy} onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>取消</button><button type="button" className="primary-button" disabled={busy || editor.draft === editor.original || new TextEncoder().encode(serializedDraft(editor)).length > 2 * 1024 * 1024} onClick={() => void saveInline()}>{busy ? '保存中…' : '保存'}</button></footer>
+      <header><div><h2 id="sftp-editor-title">{t('编辑')} · {editor.file.name}</h2><small>{editor.file.path}</small></div><button type="button" className="icon-button" aria-label={t('关闭编辑器')} onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>×</button></header>
+      <textarea autoFocus aria-label={t('文件内容')} spellCheck={false} value={editor.draft} onChange={(e) => setEditor({ ...editor, draft: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); if (editor.draft !== editor.original) setConfirmDiscard('inline'); else setEditor(null); } }} />
+      {editor.conflict && <div className="sftp-edit-conflict" role="alert"><p>{t('远程文件已被其他人修改。重新加载会丢弃当前草稿；覆盖会替换远程版本。')}</p><button type="button" disabled={busy} onClick={() => void reloadInline()}>{t('重新加载')}</button><button type="button" disabled={busy} onClick={() => void saveInline(true)}>{t('覆盖保存')}</button><button type="button" onClick={() => setEditor({ ...editor, conflict: false })}>{t('取消')}</button></div>}
+      {error && <p className="sftp-error" role="alert">{t(error)}</p>}
+      <footer className="dialog-footer"><span>{new TextEncoder().encode(serializedDraft(editor)).length.toLocaleString()} / 2,097,152 {t('字节')}</span><button type="button" className="secondary-button" disabled={busy} onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>{t('取消')}</button><button type="button" className="primary-button" disabled={busy || editor.draft === editor.original || new TextEncoder().encode(serializedDraft(editor)).length > 2 * 1024 * 1024} onClick={() => void saveInline()}>{t(busy ? '保存中…' : '保存')}</button></footer>
     </section></div>, document.querySelector('.app-shell') ?? document.body)}
     {editNotice && createPortal(<div className="modal-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-dialog" role="dialog" aria-modal="true" aria-labelledby="edit-notice-title">
-      <h2 id="edit-notice-title">无法使用内置编辑器</h2><p>{editNotice.result.kind === 'tooLarge' ? `文件大小为 ${formatBytes(editNotice.result.size)}，超过 2 MiB 限制。` : '该文件不是 UTF-8 文本或包含二进制数据。'}</p><p>可以使用系统默认编辑器打开，之后手动上传保存。</p>
-      {error && <p className="sftp-error" role="alert">{error}</p>}
-      <div className="dialog-footer"><button type="button" className="secondary-button" onClick={() => setEditNotice(null)}>取消</button><button type="button" className="primary-button" disabled={busy} onClick={() => void openSystemEditor(editNotice.file)}>使用系统编辑器</button></div>
+      <h2 id="edit-notice-title">{t('无法使用内置编辑器')}</h2><p>{editNotice.result.kind === 'tooLarge' ? t('文件超过内置编辑器的 2 MiB 限制。') : t('该文件不是 UTF-8 文本或包含二进制数据。')}</p><p>{t('可以使用系统默认编辑器打开，之后手动上传保存。')}</p>
+      {error && <p className="sftp-error" role="alert">{t(error)}</p>}
+      <div className="dialog-footer"><button type="button" className="secondary-button" onClick={() => setEditNotice(null)}>{t('取消')}</button><button type="button" className="primary-button" disabled={busy} onClick={() => void openSystemEditor(editNotice.file)}>{t('使用系统编辑器')}</button></div>
     </section></div>, document.querySelector('.app-shell') ?? document.body)}
     {externalEditor && createPortal(<div className="modal-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-dialog" role="dialog" aria-modal="true" aria-labelledby="external-editor-title">
-      <h2 id="external-editor-title">系统编辑 · {externalEditor.file.name}</h2><p>已在系统默认应用中打开本地副本。编辑并保存文件后，点击“上传保存”同步到服务器。</p><p className="external-edit-path" title={externalEditor.file.path}>{externalEditor.file.path}</p>
-      {externalEditor.conflict && <div className="sftp-edit-conflict" role="alert"><p>远程文件已被其他人修改。重新加载会重新打开最新版本；覆盖会替换远程版本。</p><button type="button" disabled={busy} onClick={() => void reloadExternal()}>重新加载</button><button type="button" disabled={busy} onClick={() => void saveExternal(true)}>覆盖保存</button><button type="button" onClick={() => setExternalEditor({ ...externalEditor, conflict: false })}>取消</button></div>}
-      {error && <p className="sftp-error" role="alert">{error}</p>}
-      <div className="dialog-footer"><button type="button" className="secondary-button" disabled={busy} onClick={() => setConfirmDiscard('external')}>放弃编辑</button><span className="dialog-spacer" /><button type="button" className="primary-button" disabled={busy} onClick={() => void saveExternal()}>{busy ? '上传中…' : '上传保存'}</button></div>
+      <h2 id="external-editor-title">{t('系统编辑')} · {externalEditor.file.name}</h2><p>{t('已在系统默认应用中打开本地副本。编辑并保存文件后，点击“上传保存”同步到服务器。')}</p><p className="external-edit-path" title={externalEditor.file.path}>{externalEditor.file.path}</p>
+      {externalEditor.conflict && <div className="sftp-edit-conflict" role="alert"><p>{t('远程文件已被其他人修改。重新加载会重新打开最新版本；覆盖会替换远程版本。')}</p><button type="button" disabled={busy} onClick={() => void reloadExternal()}>{t('重新加载')}</button><button type="button" disabled={busy} onClick={() => void saveExternal(true)}>{t('覆盖保存')}</button><button type="button" onClick={() => setExternalEditor({ ...externalEditor, conflict: false })}>{t('取消')}</button></div>}
+      {error && <p className="sftp-error" role="alert">{t(error)}</p>}
+      <div className="dialog-footer"><button type="button" className="secondary-button" disabled={busy} onClick={() => setConfirmDiscard('external')}>{t('放弃编辑')}</button><span className="dialog-spacer" /><button type="button" className="primary-button" disabled={busy} onClick={() => void saveExternal()}>{t(busy ? '上传中…' : '上传保存')}</button></div>
     </section></div>, document.querySelector('.app-shell') ?? document.body)}
-    {confirmDiscard && createPortal(<div className="modal-backdrop sftp-discard-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-dialog" role="alertdialog" aria-modal="true" aria-labelledby="discard-edit-title"><h2 id="discard-edit-title">放弃未保存的编辑？</h2><p>本地编辑内容将被丢弃。</p><div className="dialog-footer"><button type="button" className="secondary-button" onClick={() => setConfirmDiscard(null)}>继续编辑</button><button type="button" className="danger-button" disabled={busy} onClick={() => {
+    {confirmDiscard && createPortal(<div className="modal-backdrop sftp-discard-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-dialog" role="alertdialog" aria-modal="true" aria-labelledby="discard-edit-title"><h2 id="discard-edit-title">{t('放弃未保存的编辑？')}</h2><p>{t('本地编辑内容将被丢弃。')}</p><div className="dialog-footer"><button type="button" className="secondary-button" onClick={() => setConfirmDiscard(null)}>{t('继续编辑')}</button><button type="button" className="danger-button" disabled={busy} onClick={() => {
       if (confirmDiscard === 'external') void discardExternal();
       else { setEditor(null); setConfirmDiscard(null); }
-    }}>放弃</button></div></section></div>, document.querySelector('.app-shell') ?? document.body)}
+    }}>{t('放弃')}</button></div></section></div>, document.querySelector('.app-shell') ?? document.body)}
     {dialog && createPortal(<div className="modal-backdrop" onClick={(e) => e.stopPropagation()}><form ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="sftp-dialog-title" className="dialog sftp-dialog" onSubmit={(e) => { e.preventDefault(); void submit(); }} onKeyDown={(e) => {
       if (e.key === 'Escape' && !busy) { e.preventDefault(); setDialog(null); }
       if (e.key === 'Tab') {
@@ -493,10 +495,10 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
         if ((e.shiftKey && document.activeElement === controls[0]) || (!e.shiftKey && document.activeElement === controls.at(-1))) { e.preventDefault(); next?.focus(); }
       }
     }}>
-      <h2 id="sftp-dialog-title">{{ mkdir: '新建目录', rename: '重命名', delete: '确认删除', upload: '确认上传', download: '确认下载' }[dialog.kind]}</h2>
-      {dialog.kind === 'mkdir' || dialog.kind === 'rename' ? <label>名称<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label> : dialog.kind === 'delete' ? <><p>将删除 {dialog.files.length} 项，目录中的所有内容也会一并删除。操作无法撤销；符号链接仅删除链接本身。</p><ul>{dialog.files.map((f) => <li key={f.path}>{f.path}</li>)}</ul></> : <><p>同名文件会在传输时显示源文件和目标文件信息，供你选择处理方式。</p>{dialog.kind === 'upload' ? <><p>上传 {dialog.localPaths.length} 项到：{dialog.target}</p><ul>{dialog.localPaths.map((path) => <li key={path}>{path}</li>)}</ul></> : dialog.kind === 'download' && <><p>下载到本地侧目录：</p><ul>{dialog.requests.map((request) => <li key={request.localPath}>{request.localPath}</li>)}</ul></>}</>}
-      {error && <p className="sftp-error" role="alert">{error}</p>}
-      <div className="dialog-footer"><span className="dialog-spacer" /><button type="button" className="secondary-button" disabled={busy} onClick={() => setDialog(null)}>取消</button><button className="primary-button" disabled={busy}>{busy ? '处理中…' : dialog.kind === 'delete' ? '删除' : dialog.kind === 'upload' ? '开始上传' : dialog.kind === 'download' ? '开始下载' : '确定'}</button></div>
+      <h2 id="sftp-dialog-title">{t({ mkdir: '新建目录', rename: '重命名', delete: '确认删除', upload: '确认上传', download: '确认下载' }[dialog.kind])}</h2>
+      {dialog.kind === 'mkdir' || dialog.kind === 'rename' ? <label>{t('名称')}<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label> : dialog.kind === 'delete' ? <><p>{t('将删除 {count} 项，目录中的所有内容也会一并删除。操作无法撤销；符号链接仅删除链接本身。', { count: dialog.files.length })}</p><ul>{dialog.files.map((f) => <li key={f.path}>{f.path}</li>)}</ul></> : <><p>{t('同名文件会在传输时显示源文件和目标文件信息，供你选择处理方式。')}</p>{dialog.kind === 'upload' ? <><p>{t('上传 {count} 项到：', { count: dialog.localPaths.length })}{dialog.target}</p><ul>{dialog.localPaths.map((path) => <li key={path}>{path}</li>)}</ul></> : dialog.kind === 'download' && <><p>{t('下载到本地侧目录：')}</p><ul>{dialog.requests.map((request) => <li key={request.localPath}>{request.localPath}</li>)}</ul></>}</>}
+      {error && <p className="sftp-error" role="alert">{t(error)}</p>}
+      <div className="dialog-footer"><span className="dialog-spacer" /><button type="button" className="secondary-button" disabled={busy} onClick={() => setDialog(null)}>{t('取消')}</button><button className="primary-button" disabled={busy}>{t(busy ? '处理中…' : dialog.kind === 'delete' ? '删除' : dialog.kind === 'upload' ? '开始上传' : dialog.kind === 'download' ? '开始下载' : '确定')}</button></div>
     </form></div>, document.querySelector('.app-shell') ?? document.body)}
     {!dialog && <TransferConflicts />}
   </div>;

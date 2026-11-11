@@ -16,7 +16,11 @@ export function downloadRequests(sessionId: string, directory: string, files: Re
 export function mergeTransfer(current: Transfer[], next: Transfer) {
   const previous = current.find((t) => t.transferId === next.transferId);
   if (previous && (!['queued', 'running'].includes(previous.status) || (previous.status === 'running' && next.status === 'queued') || previous.transferredBytes > next.transferredBytes)) return current;
-  return [next, ...current.filter((t) => t.transferId !== next.transferId)].slice(0, 200);
+  const merged = [next, ...current.filter((t) => t.transferId !== next.transferId)];
+  const active = (transfer: Transfer) => ['queued', 'running'].includes(transfer.status);
+  const historyLimit = Math.max(0, 200 - merged.filter(active).length);
+  let completed = 0;
+  return merged.filter((transfer) => active(transfer) || ++completed <= historyLimit);
 }
 export function createSftpUseCases(gateway: SftpGateway) {
   return {

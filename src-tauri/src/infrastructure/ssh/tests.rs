@@ -19,6 +19,13 @@ mod terminal_protocol_tests;
 struct Hosts(Mutex<Option<HostKey>>);
 #[async_trait]
 impl HostKeyRepository for Hosts {
+    async fn forget(&self, key: &HostKey) -> Result<()> {
+        let mut saved = self.0.lock().unwrap();
+        if saved.as_ref() == Some(key) {
+            *saved = None;
+        }
+        Ok(())
+    }
     async fn get_host_key(&self, _: &str, _: u16) -> Result<Option<HostKey>> {
         Ok(self.0.lock().unwrap().clone())
     }

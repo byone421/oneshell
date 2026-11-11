@@ -1,114 +1,149 @@
 # OneShell
 
-OneShell 是采用 Tauri 2、Rust 与 React 的跨平台 SSH 工作台，提供浅色桌面工作区和可选暗色主题。
+**一个简洁的 SSH 远程服务器管理桌面应用。**
 
-## 技术栈
+中文 | [English](README.en.md)
 
-- Tauri 2 + Rust
-- React 19 + TypeScript strict + Vite
-- Zustand、React Router、Tailwind CSS、lucide-react
+OneShell 将服务器管理、SSH 终端、SFTP 文件传输和服务器监控放在同一个工作区，基于 Tauri 2、Rust、React 和 TypeScript 构建。当前版本为 **v0.1.0**，支持中文 / 英文界面及浅色 / 暗色主题。
 
-## 开发环境
+![OneShell 中文主页](docs/home.png)
 
-- Node.js 20+
-- Rust stable 与 Cargo
-- Windows/macOS/Linux 的 Tauri 系统依赖
+## 功能
+
+- **服务器管理**：添加、编辑、搜索和收藏服务器，自定义分组名称、颜色及顺序，查看连接历史并快速重连。
+- **SSH 连接**：支持密码、私钥及加密私钥认证，首次连接确认 SHA256 主机指纹，主机密钥变化时阻止连接。
+- **多标签终端**：使用 xterm.js 提供真实远程 Shell，支持独立终端、中文输入输出、终端搜索、清屏、重连和窗口尺寸同步。
+- **SFTP 文件管理**：浏览本地与远程目录，上传 / 下载文件及文件夹，新建目录、重命名、删除、修改权限，使用内置文本编辑器或外部编辑器编辑文件。
+- **传输队列**：查看进度和速度，取消任务，处理同名文件冲突；后台传输与终端交互可同时进行。
+- **灵活的文件工作区**：SFTP 面板可停靠在右侧、下方或独立窗口，支持调整尺寸和目录标签页。
+- **服务器监控**：通过已有 SSH 连接采集远程 Linux 服务器的 CPU、内存、磁盘、网络和系统负载，显示趋势图，无需安装远程 Agent。
+- **本地存储**：SQLite 保存服务器配置、信任记录及历史；密码和私钥口令保存在操作系统凭据库中。
+
+## 下载与运行
+
+版本文件以 [GitHub Releases](https://github.com/byone421/oneshell/releases) 中实际发布的附件为准。
+
+| 平台 | 运行要求 | 构建方式 |
+| --- | --- | --- |
+| Windows x64 | Windows 10 / 11，Microsoft Edge WebView2 Runtime | 可直接运行 `OneShell.exe`，也可构建 NSIS 安装包 |
+| macOS Apple Silicon | macOS 12.3 或更高版本 | 原生 arm64 DMG 构建配置 |
+| macOS Intel | macOS 12.3 或更高版本 | 原生 x64 DMG 构建配置 |
+
+Windows 的 `OneShell.exe` 可以直接双击运行，无需安装 OneShell，但系统必须具备 WebView2 Runtime。应用数据仍保存到用户目录，不是数据随 EXE 存放的便携模式。NSIS 安装器可在需要时联网安装 WebView2。
+
+macOS 已提供原生构建和 GitHub Actions 配置，实际运行及安装兼容性仍需在 Mac 上验证。当前 CI 使用 ad-hoc 签名，尚未配置 Apple Developer ID 签名及公证。
+
+## 开始使用
+
+1. 打开应用，点击“添加服务器”，填写地址、端口、用户名及认证方式。私钥认证需要填写本地私钥的绝对路径。
+2. 连接时，通过可信渠道核对服务器的 SHA256 指纹，确认后继续认证。
+3. 进入终端后，使用顶部“文件”或“监控”打开对应面板；通过加号创建更多终端。
+4. 在设置中切换界面语言、外观主题和 SFTP 默认打开位置。
+
+监控功能目前仅支持 **远程 Linux 服务器**，与运行 OneShell 的本机操作系统无关。
+
+### 快捷键
+
+| 操作 | Windows | macOS |
+| --- | --- | --- |
+| 新建终端 | `Ctrl+Shift+T` | `⌘+Shift+T` |
+| 关闭当前终端标签 | `Ctrl+W` | `⌘+W` |
+| 切换到下一个终端 | `Ctrl+Tab` | `⌘+Tab`¹ |
+| 打开文件面板 | `Ctrl+Shift+F` | `⌘+Shift+F` |
+| 打开监控面板 | `Ctrl+Shift+M` | `⌘+Shift+M` |
+| 切换全屏 | `F11` | `F11`² |
+
+¹ `⌘+Tab` 通常由 macOS 系统切换应用占用，可通过点击标签切换终端。² 部分 Mac 键盘需要配合 `Fn`，系统快捷键也可能优先响应。`Ctrl+C` 保留给终端；普通表单输入及输入法组合输入期间不触发工作区快捷键。
+
+## 本地开发
+
+需要 Node.js 22+、Rust stable 和对应平台的 [Tauri 系统依赖](https://v2.tauri.app/start/prerequisites/)。Windows 需要 Visual Studio Build Tools 的“使用 C++ 的桌面开发”组件；macOS 需要 Xcode Command Line Tools。
 
 ```bash
-npm install
-npm run dev
-```
-
-桌面开发使用：
-
-```bash
+git clone https://github.com/byone421/oneshell.git
+cd oneshell
+npm ci
 npm run tauri dev
 ```
 
-构建前端：`npm run build`。构建安装包：`npm run tauri build`。
+仅预览前端界面：
 
-## 目录说明
+```bash
+npm run dev
+```
 
-`src/presentation` 负责 React 页面、组件、交互和 Zustand 状态；`src/application` 负责用例编排；`src/domain` 只放业务类型和规则；`src/infrastructure` 负责 Tauri IPC 适配。Rust 侧镜像这四层，`interfaces/commands` 只接收 IPC 并调用应用层。
+浏览器预览使用明确标记的示例配置，不能连接 SSH、访问系统凭据库或替代桌面应用。
 
-## 当前范围
+### 构建
 
-已有服务器搜索、分组、收藏、编辑、设置和健康检查界面。阶段二代码已接入 SSH 连接、密码/私钥认证、HostKey 确认、独立会话管理、SQLite 配置与信任记录、操作系统凭据库及前端状态交互。
+在对应操作系统上运行：
 
-阶段二验证记录见 [阶段二验证记录](docs/phase-2-validation.md)。阶段三已实现 xterm.js 终端、SSH PTY、原始字节双向传输、多 Tab、尺寸同步、清屏、搜索、重连及快捷键。阶段四已实现复用 SSH 连接的 SFTP 文件面板、目录与文件操作、流式上传下载、取消、进度队列和 SQLite 传输历史。文件面板跟随当前终端，支持右侧或下方停靠。阶段五已实现 Linux 服务器监控与右侧趋势面板，验证范围见 [阶段五验证记录](docs/phase-5-validation.md)。
+```bash
+# Windows x64：NSIS 安装包
+npm run package:windows
 
-**阶段三尚未报告验收完成**：10 项前端测试、14 项 Rust 回归测试、独立执行的真实 Linux 终端验收、编译和格式检查均通过。浏览器夹具已确认中文和 ANSI 渲染；桌面完整操作链路及大量输出时的界面流畅度仍待验证，计算机操作验证被用户中止。详见 [阶段三验证记录](docs/phase-3-validation.md)。
+# macOS：Apple Silicon
+rustup target add aarch64-apple-darwin
+npm run package:mac:arm64
 
-阶段四验证见 [阶段四验证记录](docs/phase-4-validation.md)：30 项 Rust 测试和 17 项前端测试通过，1 项需要显式选择真实服务器的终端测试按默认配置跳过；格式检查、Rust 检查、前端构建与两组浏览器交互验证通过。本次 SFTP 使用本机 SSH 协议与文件系统夹具验证，未将其视为真实 OpenSSH 服务器验收。
+# macOS：Intel
+rustup target add x86_64-apple-darwin
+npm run package:mac:x64
+```
 
-## 阶段二使用方式
+| 产物 | 默认路径 |
+| --- | --- |
+| Windows 可执行文件 | `src-tauri/target/x86_64-pc-windows-msvc/release/OneShell.exe` |
+| Windows 安装包 | `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/` |
+| Apple Silicon DMG | `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/` |
+| Intel DMG | `src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/` |
 
-`npm run dev` 只启动浏览器预览，示例配置不持久化，不能连接 SSH 或保存秘密。真实连接必须使用 `npm run tauri dev`。
+[GitHub Actions 工作流](.github/workflows/package.yml) 在 Windows、Apple Silicon Mac 和 Intel Mac runner 上分别测试和打包，支持手动触发及 `v*` 标签触发。成功构建后可在 Actions 的 Artifacts 中下载产物和 SHA-256 清单；工作流不会自动发布 GitHub Release。
 
-桌面版首次启动使用空服务器列表。添加服务器时填写配置和凭据，未加密私钥可不填写口令。编辑时秘密字段留空表示保留，勾选删除框可删除已保存秘密。
+### 检查与测试
 
-选择服务器后点击“连接 SSH / 新建独立会话”。首次连接必须通过可信渠道核对 SHA256 指纹并明确确认；指纹变化会阻止连接。一个服务器可建立多个独立连接，各自可取消或断开。阶段三连接成功后自动打开 Shell。
-
-左下角“历史记录”展示最近 100 次成功的 SSH 连接，包括服务器名称、连接地址和本地连接时间；同一服务器每次成功连接各保留一条，重启后仍保留。点击“连接”或双击记录可使用当前服务器配置快速连接，已有连接时切回终端。点击“一键清除”删除全部连接记录；失败、取消和复用连接不新增记录。侧栏仅显示原服务器列表。
-
-配置和 HostKey 存于 Tauri 应用数据目录下的 `oneshell.db`；密码和私钥口令只存于操作系统凭据库，数据库保存引用和私钥路径。系统凭据库不可用时会报错，不回退为明文。信任记录按规范化主机与端口隔离，不静默覆盖变化后的密钥。
-
-凭据更新先创建独立引用，数据库提交后再清理旧引用；未提交引用的失败清理由日志记录，在重启、再次保存或删除时重试，旧引用清理失败则在再次保存或删除时重试。新建会话时会清理超过 100 条的已关闭状态记录，活动连接不受该限制。
-
-## 验证
-
-```powershell
+```bash
 npm test
 npm run build
 cargo fmt --check --manifest-path src-tauri/Cargo.toml
-cargo check --manifest-path src-tauri/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml
+cargo check --locked --manifest-path src-tauri/Cargo.toml
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-Windows 凭据库测试需要真实用户会话及系统凭据服务权限；受限沙箱内可能返回 `CredentialUnavailable`。测试只操作随机生成的测试凭据。默认 SSH 测试使用本机随机端口；真实 Linux 验收需要显式指定已信任服务器，默认忽略。
+原生凭据库测试需要可用的 Windows Credential Manager 或 macOS Keychain；受限沙箱可能拒绝访问。默认 SSH / SFTP 协议测试使用本机测试服务器，不代表真实远程环境验收；真实服务器测试需要显式指定目标，默认忽略。
 
-## 阶段三终端使用
+## 项目结构
 
-同一个 SSH 连接可通过顶部加号或 `Ctrl+Shift+T` 新建多个独立 PTY。`Ctrl+W` 只关闭当前终端；工具栏“断开 SSH”关闭该连接的全部终端。“重连”在 SSH 仍连接时重建当前 PTY；SSH 已断开时建立新连接并打开新终端。
+```text
+src/
+  presentation/       # 页面、组件、交互和状态
+  application/        # 用例与流程编排
+  domain/             # 业务实体、规则和接口
+  infrastructure/     # Tauri IPC 适配
+src-tauri/src/
+  interfaces/         # Tauri Commands
+  application/        # Rust 应用用例
+  domain/             # 核心模型与接口
+  infrastructure/     # SSH、SFTP、SQLite、凭据和系统能力
+docs/                 # 中英文主页截图
+```
 
-`Ctrl+Tab` 切换终端，`Ctrl+Shift+F/M` 打开文件/监控面板，`F11` 切换全屏；macOS 对应使用 Command。普通表单、搜索框和输入法组合输入期间不触发工作区快捷键，`Ctrl+C` 由终端处理。搜索框 Enter/Shift+Enter 查找下一项/上一项，Escape 返回终端。
+前后端均采用四层架构，依赖方向指向 Domain。主要技术包括 Tauri 2、Rust、React 19、TypeScript strict、Vite、Zustand、xterm.js、Recharts、russh、russh-sftp、SQLx 和 keyring。
 
-输出通过 Tauri Channel 分批传输，每个终端最多保留 256 KiB 未确认数据，xterm 渲染后确认；输入按 16 KiB 分块并保持顺序，输入队列超过 256 KiB 会明确拒绝本次输入。关闭标签和应用退出均清理终端任务。服务器若在 15 秒内不确认 Channel OPEN，会断开整个 SSH 连接以释放未确认的协议资源，影响该 SSH 连接下的全部终端。
+## 数据与安全
 
-## 阶段四文件管理
+- 密码与私钥口令仅保存在 Windows Credential Manager / macOS Keychain，SQLite 只保存引用。私钥文件由用户自行保管。
+- 首次连接需要明确确认主机指纹，指纹变化时阻止连接，不自动信任未知或变化的主机密钥。
+- 删除或覆盖文件需要确认。退出应用会清理连接和任务；系统强制终止可能留下未完成的传输临时文件。
+- 升级前退出应用并备份数据库。数据库备份不包含系统凭据库中的秘密，也不包含私钥文件；跨电脑迁移后可能需要重新填写凭据及私钥路径。
 
-连接 SSH 后点击 SFTP、侧栏“文件”或 `Ctrl+Shift+F`。面板打开时，点击终端标签或使用快捷键切换，文件列表跟随当前终端的 SSH Session；标题区域显示服务器名称和连接状态。没有活动终端或连接已断开时显示提示，不改用其他连接。关闭文件面板后，切换终端不会重新打开它。
+| 数据 | Windows | macOS |
+| --- | --- | --- |
+| SQLite 数据库 | `%APPDATA%/com.oneshell.app/oneshell.db` | `~/Library/Application Support/com.oneshell.app/oneshell.db` |
+| 日志目录 | `%LOCALAPPDATA%/com.oneshell.app/logs/` | `~/Library/Logs/com.oneshell.app/` |
 
-每个 SSH Session 在本次应用运行期间记住最后浏览目录；同一连接下的多个终端共享该记录，同一服务器的独立连接各自记录。这里只跟随连接，不同步 Shell 中的 `cd` 路径。恢复目录失败时回到远程默认目录并提示。
+恢复数据库前先退出应用，将备份放回原位置，再重新启动。恢复的主机信任记录仍应与服务器真实指纹核对。
 
-标题栏可选择“右侧 / 下方”，默认右侧，选择会保存并在下次启动恢复。右侧默认宽度为 480px，最多占工作区一半；下方默认占内容区高度的 40%。鼠标拖动右侧面板左边缘或下方面板上边缘可调整大小：右侧最大占工作区 80%，下方可占 20%–75%。分隔线也支持方向键调整、Home 恢复默认尺寸；调整后的尺寸在本次运行期间保留。拖动和切换位置均保留目录与浏览 Channel，终端同步调整 PTY。
+## 反馈与贡献
 
-面板左侧为本地文件，右侧为当前终端的远程文件，底部为全部连接的传输队列。两侧独立滚动，窄面板精简远程列表列。本地默认打开用户主目录，可输入绝对路径、返回上级或通过“位置”选择 Windows 盘符；本地浏览位置与选择独立于 SSH 切换。远程路径框支持绝对 POSIX 路径。两侧均有复选框，单击条目勾选，再次单击取消，点击其他条目保留已有勾选；双击目录进入。隐藏文件直接显示，目录优先。远程权限以 `drwxr-xr-x` 等符号格式显示，包含符号链接类型及特殊权限位。远程符号链接显示独立类型，链接目录通过服务器 canonical path 导航；下载及覆盖仅接受普通文件，删除链接只删除链接本身。
-
-在本地列表中单击选择，Shift 连选、Ctrl/Command+A 或工具栏“全选”选择全部，可同时选择文件与文件夹。点击“上传选中项”，或拖动选中项到远程区域，上传到当前远程目录；拖到普通文件夹行时上传到该目录。提交前询问同名文件是否覆盖：“是”为本次批次授权覆盖普通文件；“否”保留队列中的同名文件确认；“取消”不提交。文件夹保留自身名称、子目录、空目录、隐藏文件及中文文件名；已有普通目录合并。符号链接和特殊文件明确拒绝；某个顶层项扫描或传输失败不影响其他独立项，已创建目录保留。
-
-每次上传创建一个 Rust 后台批次，固定使用提交时的 SSH Session 与目标目录。队列中独立文件一行，文件夹一行汇总；展开可看相对路径和文件进度，每页 100 项。文件夹显示扫描／准备状态、字节数、百分比、完成文件数、汇总速度及失败／跳过／取消数；扫描与准备期间不显示确定百分比。汇总依据完整清单，不受文件历史列表截断影响；普通文件按字节计算，全零字节文件按完成数计算，空目录创建完成即完成。
-
-同名普通文件保持“待确认覆盖”，从队列展开“处理同名文件”选择覆盖、跳过或取消整个批次，未确认项不上传。关闭面板或切换连接后仍可找回确认，决定仅作用于原批次。文件夹取消会停止待提交文件并取消活动子任务，展开后也可独立取消文件；已上传文件与已创建目录保留。
-
-远程选择一个或多个普通文件后，点击“下载选中文件”或右键“下载”，下载到本地侧当前目录；勾选本身不会启动下载。提交前同样询问是否覆盖：“是”授权本次下载覆盖普通文件；“否”让同名文件留在队列逐项确认覆盖或跳过，其他文件继续提交；“取消”不提交。下载请求固定使用提交时的 SSH Session 与本地目录，关闭面板、切换连接或浏览其他本地目录不会改变待确认目标。下载完成后刷新本地列表，保留仍有效的勾选，避免干扰正在进行的目录导航。重命名针对单项，多选可批量删除；目录只允许删除空目录。删除与覆盖必须明确确认。
-
-拖动文件列表与传输队列之间的横向分隔线可调整队列高度，范围为文件面板的 15%–70%；聚焦分隔线后可用上下方向键调整，Home 恢复 35%。切换终端、停靠位置或重新打开面板时，本次运行中的高度选择保留。
-
-每个文件浏览器、活动传输使用独立 SFTP 子系统 Channel，共用已有 SSH 连接。切换到不同连接或关闭文件面板会关闭旧浏览 Channel，后台扫描、目录准备和传输继续；队列始终显示全部连接的任务。关闭当前终端后，面板跟随剩余活动终端，没有活动终端则显示提示；断开整个 SSH 会结束相关传输及容量等待，退出应用会取消并等待清理。最多同时传输 3 个文件，排队／活动文件上限 100；其余文件保留在后台批次待处理清单，等待队列空位继续提交，且始终计入整体进度。按 64 KiB 分块，进度约每 200 ms 更新。SFTP OPEN 超时只报告失败并等待关闭迟到的 Channel，不主动断开正在使用的 SSH；最多保留 16 个待确认 OPEN。
-
-上传、下载使用同目录 `.oneshell-<transfer_id>.part` 临时文件，完整传输并关闭文件后再提交。上传覆盖要求服务器支持 `posix-rename@openssh.com`，保留原文件的普通权限位；不支持时明确拒绝覆盖，可改用新文件名。新上传文件权限为 `0600`。无覆盖下载使用硬链接原子创建目标，要求本地目标文件系统支持硬链接；不支持时会报错，不回退到可能覆盖已有文件的操作。
-
-取消会等当前 SFTP 请求返回（单次请求超时 10 秒）再清理资源。连接仍可用时删除未完成临时文件；连接完全中断导致远程临时文件无法删除时，错误和历史记录保留临时路径，恢复连接后可手动删除。批次分组、待处理清单和覆盖决定仅在本次运行期间保留；重启沿用 `oneshell.db` 中的文件级历史，读取最近 100 项，并将未结束的文件任务标记为失败，不恢复未提交项。本次未变更数据库结构，未实现递归目录下载、断点续传或远程在线编辑。
-
-## 阶段五服务器监控
-
-连接 Linux 服务器并选择终端后，点击工具栏 Monitor、顶部或侧栏“监控”，或按 `Ctrl+Shift+M` 打开右侧面板。面板跟随当前终端的 SSH Session，独立连接各自隔离；同一连接下切换终端沿用当前监控。面板不遮挡终端，尺寸变化通过已有终端机制同步 PTY。
-
-无需远程 Agent，每 4 秒复用已有 SSH 连接，以独立 Exec Channel 执行一次固定、只读的 `/bin/sh` 模板。采集 `/proc/stat`、`/proc/meminfo`、`/proc/uptime`、`/proc/net/dev`、`/proc/loadavg`、`df -Pk`、主机名、OS 与 boot ID；不使用本机指标。`df` 在时间和网络计数器之前执行，避免磁盘命令的耗时变化扭曲网络速率。每次命令限时 10 秒、标准输出最多 1 MiB，错误停止本次监控并提供手动重试。
-
-面板展示总 CPU 与每核使用率、用户态／系统态／空闲比例、内存与 Swap、各挂载点容量、各网卡累计流量与收发速率、运行时间和三组系统负载。CPU 和内存使用 Recharts 趋势图；最多保留最近 5 分钟、76 个采样点。CPU 累计时间保留为远端内核 tick，不假定远端时钟频率。首次采样、重启、计数器回退或新网卡没有有效差值时显示“—”，不会显示伪造速率。
-
-暂停按钮停止采集并标记最后采样，播放按钮重新开始并建立新基线。关闭面板、切换至不同 SSH Session、离开终端选择或组件卸载会停止旧任务与订阅；SSH 断开后自动停止并清空显示，退出应用会等待清理。监控 OPEN 迟迟未确认时，最多保留 16 个待确认请求，待迟到确认后关闭；SSH 断开或应用退出时释放等待，不为监控中断正常终端。
-
-监控当前仅支持远程 Linux；`macos.rs`、`windows.rs` 仅预留模块。浏览器正常预览不产生指标。开发专用 `/tests/monitor-ui.html` 明确标注“测试夹具 · 模拟指标”，不作为真实监控验收。阶段六和阶段七未执行。
+欢迎通过 [Issues](https://github.com/byone421/oneshell/issues) 报告问题或提出建议，也欢迎提交 Pull Request。反馈时请附上应用版本、操作系统和复现步骤，并移除密码、私钥及敏感服务器信息。

@@ -9,15 +9,31 @@ const { outputFiles } = await build({
   stdin: { contents: `export { createServerService } from './src/application/services/server-service';
     export { createSshUseCases } from './src/application/use-cases/ssh';
     export { useSshStore } from './src/presentation/stores/ssh-store';
-    export { sshGateway } from './src/infrastructure/api/ssh-api';`, resolveDir: resolve('.'), loader: 'ts' },
+    export { sshGateway, errorMessage } from './src/infrastructure/api/ssh-api';`, resolveDir: resolve('.'), loader: 'ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', alias: { '@': resolve('src') }
 });
-const { createServerService, createSshUseCases, useSshStore, sshGateway } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+const { createServerService, createSshUseCases, useSshStore, sshGateway, errorMessage } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
 
 test('server configuration excludes passwords and passphrases', () => {
   const server = createServerService().create({ name: 'Test', host: 'localhost', port: 22, username: 'test', authType: 'privateKey', groupId: null, remark: '', privateKeyPath: '/keys/id_ed25519', password: 'secret-password', passphrase: 'secret-passphrase' });
   assert.equal(server.privateKeyPath, '/keys/id_ed25519');
   assert.doesNotMatch(JSON.stringify(server), /secret-password|secret-passphrase|deletePassword|deletePassphrase/);
+});
+
+test('IPC errors use controlled messages and never expose unknown backend details', () => {
+  for (const code of ['networkError', 'connectionTimeout', 'authenticationFailed', 'hostKeyMismatch', 'sessionClosed', 'sftpError', 'transferError', 'monitorError', 'credentialUnavailable', 'internalError']) {
+    assert.doesNotMatch(errorMessage({ code, message: 'sensitive-backend-details' }), /sensitive-backend-details/);
+  }
+  assert.doesNotMatch(errorMessage({ code: 'futureError', message: 'sensitive-backend-details' }), /sensitive-backend-details/);
+  assert.equal(errorMessage({ code: 'invalidInput', message: '请选择有效路径' }), '请选择有效路径');
+});
+
+test('host trust use cases preserve the inspected endpoint and key when deleting', async () => {
+  const key = { host: 'example.com', port: 2222, algorithm: 'ssh-ed25519', fingerprint: 'SHA256:known', publicKey: 'public' };
+  let forgotten;
+  const cases = createSshUseCases({ serverHostKey: async (id) => { assert.equal(id, 'server'); return key; }, forgetHostKey: async (value) => { forgotten = value; } });
+  await cases.forgetHostKey(await cases.serverHostKey('server'));
+  assert.equal(forgotten, key);
 });
 
 test('use cases pass exact session IDs and host confirmation decisions', async () => {

@@ -18,6 +18,7 @@ import { terminalShortcut } from '@/presentation/terminal-shortcuts';
 import { toggleFullscreen } from '@/infrastructure/api/terminal-api';
 import { ServerDialog } from '@/presentation/components/ServerDialog';
 import { GroupSettings } from '@/presentation/components/GroupSettings';
+import { useI18n } from '@/presentation/i18n';
 import { activeSession, useSshStore } from '@/presentation/stores/ssh-store';
 import { isDesktop, errorMessage } from '@/infrastructure/api/ssh-api';
 import { hostSftpWorkspaces, openSftpWindow, windowApi } from '@/infrastructure/api/window-api';
@@ -32,6 +33,7 @@ type Theme = 'light' | 'dark';
 const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: '', authType: 'password', groupId: null, remark: '' };
 
 function App() {
+  const { t, language, setLanguage } = useI18n();
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Server | null>(null);
@@ -173,66 +175,66 @@ function App() {
     <header className="topbar" data-tauri-drag-region>
       <div className="brand"><img className="brand-mark" src={appIcon} alt="" width={21} height={21} /><span>OneShell</span></div>
       <div className="topbar-spacer" />
-      <button className="icon-button theme-toggle" title={`切换为${theme === 'dark' ? '浅色' : '暗色'}主题`} aria-label={`切换为${theme === 'dark' ? '浅色' : '暗色'}主题`} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
-      <button className="icon-button top-settings" title="设置" aria-label="设置" onClick={() => setActiveView('settings')}><Settings size={16} /></button>
+      <button className="icon-button theme-toggle" title={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} aria-label={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+      <button className="icon-button top-settings" title={t('设置')} aria-label={t('设置')} onClick={() => setActiveView('settings')}><Settings size={16} /></button>
       <WindowControls onError={reportWindowError} />
     </header>
 
     {closeBlocked && <div className="modal-backdrop"><section className="dialog sftp-dialog" role="alertdialog" aria-modal="true" aria-labelledby="close-blocked-title" aria-describedby="close-blocked-description" onKeyDown={(event) => { if (event.key === 'Escape') setCloseBlocked(false); }}>
-      <h2 id="close-blocked-title">请先关闭 SFTP 窗口</h2>
-      <p id="close-blocked-description">仍有独立 SFTP 窗口打开。请先关闭这些窗口，或将它们移回主窗口，再关闭应用。</p>
-      <div className="dialog-footer"><button type="button" className="primary-button" autoFocus onClick={() => setCloseBlocked(false)}>知道了</button></div>
+      <h2 id="close-blocked-title">{t('请先关闭 SFTP 窗口')}</h2>
+      <p id="close-blocked-description">{t('仍有独立 SFTP 窗口打开。请先关闭这些窗口，或将它们移回主窗口，再关闭应用。')}</p>
+      <div className="dialog-footer"><button type="button" className="primary-button" autoFocus onClick={() => setCloseBlocked(false)}>{t('知道了')}</button></div>
     </section></div>}
     <ExitConfirmation />
     <div className={`app-body ${collapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className="sidebar">
         <div className="sidebar-topline">
-          {!collapsed && <span className="sidebar-brand-label">服务器连接</span>}
-          <button className="icon-button collapse-button" title={collapsed ? '展开侧边栏' : '收起侧边栏'} aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'} onClick={() => setCollapsed(!collapsed)}>{collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}</button>
+          {!collapsed && <span className="sidebar-brand-label">{t('服务器连接')}</span>}
+          <button className="icon-button collapse-button" title={collapsed ? t('展开侧边栏') : t('收起侧边栏')} aria-label={collapsed ? t('展开侧边栏') : t('收起侧边栏')} onClick={() => setCollapsed(!collapsed)}>{collapsed ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}</button>
         </div>
         <div className="sidebar-tools">
-          <button className="search-box" title="搜索服务器" onClick={() => collapsed && focusServerSearch()}><Search size={15} />{!collapsed && <input ref={searchRef} placeholder="搜索服务器" value={search} onChange={(event) => setSearch(event.target.value)} />}</button>
-          <button className="icon-button add-server" title="添加服务器" aria-label="添加服务器" onClick={openCreate}><Plus size={16} /></button>
+          <button className="search-box" title={t('搜索服务器')} onClick={() => collapsed && focusServerSearch()}><Search size={15} />{!collapsed && <input ref={searchRef} placeholder={t('搜索服务器')} value={search} onChange={(event) => setSearch(event.target.value)} />}</button>
+          <button className="icon-button add-server" title={t('添加服务器')} aria-label={t('添加服务器')} onClick={openCreate}><Plus size={16} /></button>
         </div>
 
         {!collapsed && <div className="server-navigation">
-          {favorites.length > 0 && <section className="server-section"><div className="section-title"><span>收藏</span></div>{servers.filter((server) => favorites.includes(server.id)).map((server) => <ServerRow key={`favorite-${server.id}`} server={server} selected={selectedId === server.id} favorite onSelect={() => chooseServer(server.id)} onEdit={() => openEdit(server)} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}</section>}
-          <section className="server-section"><div className="section-title"><span>服务器分组</span><span className="demo-label">{isDesktop() ? '本地配置' : '演示'}</span></div>{[...groups, { id: null, name: '未分组', color: '#9ca3af' }].map((group) => {
+          {favorites.length > 0 && <section className="server-section"><div className="section-title"><span>{t('收藏')}</span></div>{servers.filter((server) => favorites.includes(server.id)).map((server) => <ServerRow key={`favorite-${server.id}`} server={server} selected={selectedId === server.id} favorite onSelect={() => chooseServer(server.id)} onEdit={() => openEdit(server)} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}</section>}
+          <section className="server-section"><div className="section-title"><span>{t('服务器分组')}</span><span className="demo-label">{isDesktop() ? t('本地配置') : t('演示')}</span></div>{[...groups, { id: null, name: t('未分组'), color: '#9ca3af' }].map((group) => {
             const groupServers = filtered.filter((server) => server.groupId === group.id);
             const isCollapsed = collapsedGroups.includes(group.id ?? 'ungrouped');
             return <div className="group" key={group.id ?? 'ungrouped'}>
               <div className={`group-heading-row ${dropTarget?.id === group.id ? (dropTarget.after ? 'drop-after' : 'drop-before') : ''}`} onDragOver={(event) => { if (!group.id || !draggedGroup || draggedGroup === group.id || reordering) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const rect = event.currentTarget.getBoundingClientRect(); setDropTarget({ id: group.id, after: event.clientY >= rect.top + rect.height / 2 }); }} onDragLeave={() => setDropTarget(null)} onDrop={(event) => { event.preventDefault(); if (draggedGroup && group.id && dropTarget?.id === group.id) void moveGroup(draggedGroup, group.id, dropTarget.after); setDraggedGroup(null); setDropTarget(null); }}>
                 <button className="group-heading" onClick={() => toggleGroup(group.id ?? 'ungrouped')} aria-expanded={!isCollapsed}><ChevronDown size={14} className={isCollapsed ? 'rotated' : ''} /><span className="group-color-dot" style={{ backgroundColor: group.color }} aria-hidden="true" /><span>{group.name}</span><span className="group-count">{groupServers.length}</span></button>
-                {group.id && <button className="group-drag-handle" draggable={!reordering} disabled={reordering} title="拖动排序，或使用上下方向键" aria-label={`调整分组 ${group.name} 顺序`} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', group.id!); setDraggedGroup(group.id); }} onDragEnd={() => { setDraggedGroup(null); setDropTarget(null); }} onKeyDown={(event) => { if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return; event.preventDefault(); const index = groups.findIndex((item) => item.id === group.id); const target = groups[index + (event.key === 'ArrowUp' ? -1 : 1)]; if (target) void moveGroup(group.id!, target.id, event.key === 'ArrowDown'); }}><GripVertical size={14} /></button>}
+                {group.id && <button className="group-drag-handle" draggable={!reordering} disabled={reordering} title={t('拖动排序，或使用上下方向键')} aria-label={`${t('调整分组')} ${group.name}`} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', group.id!); setDraggedGroup(group.id); }} onDragEnd={() => { setDraggedGroup(null); setDropTarget(null); }} onKeyDown={(event) => { if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return; event.preventDefault(); const index = groups.findIndex((item) => item.id === group.id); const target = groups[index + (event.key === 'ArrowUp' ? -1 : 1)]; if (target) void moveGroup(group.id!, target.id, event.key === 'ArrowDown'); }}><GripVertical size={14} /></button>}
               </div>
               {!isCollapsed && groupServers.map((server) => <ServerRow key={server.id} server={server} selected={selectedId === server.id} favorite={favorites.includes(server.id)} onSelect={() => chooseServer(server.id)} onEdit={() => openEdit(server)} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}
             </div>;
           })}</section>
-          <div className="demo-note">{isDesktop() ? '选择服务器后点击连接 SSH。' : '以下为示例配置；SSH 连接需要桌面版。'}</div>{(error || sshError) && <p className="connection-error" role="alert">{error || sshError}</p>}
+          <div className="demo-note">{t(isDesktop() ? '选择服务器后点击连接 SSH。' : '以下为示例配置；SSH 连接需要桌面版。')}</div>{(error || sshError) && <p className="connection-error" role="alert">{error || sshError}</p>}
         </div>}
 
-        <nav className="secondary-nav" aria-label="工作区导航">
-          <NavItem active={activeView === 'history'} collapsed={collapsed} label="历史记录" icon={History} onClick={() => setActiveView('history')} />
-          <NavItem active={activeView === 'settings'} collapsed={collapsed} label="设置" icon={Settings} onClick={() => setActiveView('settings')} />
+        <nav className="secondary-nav" aria-label={t('工作区导航')}>
+          <NavItem active={activeView === 'history'} collapsed={collapsed} label={t('历史记录')} icon={History} onClick={() => setActiveView('history')} />
+          <NavItem active={activeView === 'settings'} collapsed={collapsed} label={t('设置')} icon={Settings} onClick={() => setActiveView('settings')} />
         </nav>
       </aside>
 
       <main className="workspace">
         <div className="tabbar">
-          <button className={`connection-tab home-tab ${activeView === 'home' ? 'active' : ''}`} onClick={() => setActiveView('home')}><House size={14} />概览</button>
-          {selectedId !== null && <button className={`connection-tab ${activeView === 'servers' && activeId === null ? 'active' : ''}`} onClick={() => { selectTab(null); setActiveView('servers'); }}>服务器</button>}
-          <div className="terminal-tabs" role="tablist" aria-label="终端标签">{tabs.map((tab) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id}>
+          <button className={`connection-tab home-tab ${activeView === 'home' ? 'active' : ''}`} onClick={() => setActiveView('home')}><House size={14} />{t('概览')}</button>
+          {selectedId !== null && <button className={`connection-tab ${activeView === 'servers' && activeId === null ? 'active' : ''}`} onClick={() => { selectTab(null); setActiveView('servers'); }}>{t('服务器')}</button>}
+          <div className="terminal-tabs" role="tablist" aria-label={t('终端标签')}>{tabs.map((tab) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id}>
             <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); setActiveView('servers'); }}><Terminal size={14} /><span>{tab.title}</span></button>
-            <button title="只关闭此终端" aria-label={`关闭终端 ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
+            <button title={t('只关闭此终端')} aria-label={`${t('关闭终端')} ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
           </div>)}</div>
-          <button className="new-tab icon-button" title="新建终端 Ctrl+Shift+T" aria-label="新建终端" onClick={newTerminal}><Plus size={15} /></button>
+          <button className="new-tab icon-button" title={t('新建终端 Ctrl+Shift+T')} aria-label={t('新建终端')} onClick={newTerminal}><Plus size={15} /></button>
           <div className="tab-spacer" />
-          <button className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={connected ? '远程文件管理（SFTP）' : '请先连接服务器'} aria-label="文件" aria-pressed={rightPanel === 'sftp'} disabled={!connected} onClick={() => togglePanel('sftp')}><FolderTree size={14} /><span>文件</span></button>
-          <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={connected ? '服务器监控' : '请先连接服务器'} aria-label="监控" aria-pressed={rightPanel === 'monitor'} disabled={!connected} onClick={() => togglePanel('monitor')}><Monitor size={14} /><span>监控</span></button>
+          <button className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={connected ? t('远程文件管理（SFTP）') : t('请先连接服务器')} aria-label={t('文件')} aria-pressed={rightPanel === 'sftp'} disabled={!connected} onClick={() => togglePanel('sftp')}><FolderTree size={14} /><span>{t('文件')}</span></button>
+          <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={connected ? t('服务器监控') : t('请先连接服务器')} aria-label={t('监控')} aria-pressed={rightPanel === 'monitor'} disabled={!connected} onClick={() => togglePanel('monitor')}><Monitor size={14} /><span>{t('监控')}</span></button>
         </div>
 
-        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} />}</div>
-        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : '尚未连接服务器'}</span><span className="status-spacer" /><span>OneShell 0.1.0</span></footer>
+        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} />}</div>
+        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.1.0</span></footer>
       </main>
 
     </div>
@@ -243,18 +245,21 @@ function App() {
 function NavItem({ active, collapsed, label, icon: Icon, onClick }: { active: boolean; collapsed: boolean; label: string; icon: typeof FolderTree; onClick: () => void }) { return <button className={`nav-item ${active ? 'active' : ''}`} title={collapsed ? label : undefined} onClick={onClick}><Icon size={16} />{!collapsed && <span>{label}</span>}</button>; }
 
 function ServerRow({ server, selected, favorite, onSelect, onEdit, onToggleFavorite, onDelete }: { server: Server; selected: boolean; favorite: boolean; onSelect: () => void; onEdit: () => void; onToggleFavorite: () => void; onDelete: () => void }) {
+  const { t } = useI18n();
   const sessions = useSshStore((s) => s.sessions);
   const connected = Object.values(sessions).some((s) => s.serverId === server.id && s.status === 'connected');
   const connecting = Object.values(sessions).some((s) => s.serverId === server.id && activeSession(s));
-  return <div className={`server-row ${selected ? 'selected' : ''}`}><button className="server-select" onClick={onSelect}><span className={`status-dot ${connected ? 'connected' : connecting ? 'connecting' : ''}`} /><span className="server-copy"><strong>{server.name}</strong><small>{server.username}@{server.host}</small></span></button><div className="server-actions"><button className={`row-action favorite-action ${favorite ? 'is-favorite' : ''}`} title={favorite ? '取消收藏' : '收藏服务器'} aria-label={favorite ? '取消收藏' : '收藏服务器'} onClick={onToggleFavorite}><Star size={13} fill={favorite ? 'currentColor' : 'none'} /></button><button className="row-action" title="编辑服务器" aria-label="编辑服务器" onClick={onEdit}><MoreHorizontal size={15} /></button><button className="row-action delete-action" title="删除服务器" aria-label="删除服务器" onClick={onDelete}><X size={14} /></button></div></div>;
+  return <div className={`server-row ${selected ? 'selected' : ''}`}><button className="server-select" onClick={onSelect}><span className={`status-dot ${connected ? 'connected' : connecting ? 'connecting' : ''}`} /><span className="server-copy"><strong>{server.name}</strong><small>{server.username}@{server.host}</small></span></button><div className="server-actions"><button className={`row-action favorite-action ${favorite ? 'is-favorite' : ''}`} title={favorite ? t('取消收藏') : t('收藏服务器')} aria-label={favorite ? t('取消收藏') : t('收藏服务器')} onClick={onToggleFavorite}><Star size={13} fill={favorite ? 'currentColor' : 'none'} /></button><button className="row-action" title={t('编辑服务器')} aria-label={t('编辑服务器')} onClick={onEdit}><MoreHorizontal size={15} /></button><button className="row-action delete-action" title={t('删除服务器')} aria-label={t('删除服务器')} onClick={onDelete}><X size={14} /></button></div></div>;
 }
 
-function SettingsView({ theme, onThemeChange }: { theme: Theme; onThemeChange: (theme: Theme) => void }) {
+function SettingsView({ theme, onThemeChange, language, onLanguageChange }: { theme: Theme; onThemeChange: (theme: Theme) => void; language: 'zh-CN' | 'en-US'; onLanguageChange: (language: 'zh-CN' | 'en-US') => void }) {
+  const { t } = useI18n();
   const { position, setPosition } = useSftpSettings();
   return <div className="settings-view">
-    <div className="settings-header"><span className="eyebrow">应用</span><h1>设置</h1><p>管理 OneShell 工作区。</p></div>
-    <div className="settings-section"><div><h3>外观</h3><p>选择工作区主题。</p></div><div className="theme-switch" role="group" aria-label="外观主题"><button className={theme === 'light' ? 'selected' : ''} aria-pressed={theme === 'light'} onClick={() => onThemeChange('light')}><Sun size={14} /><span>浅色</span></button><button className={theme === 'dark' ? 'selected' : ''} aria-pressed={theme === 'dark'} onClick={() => onThemeChange('dark')}><Moon size={14} /><span>暗色</span></button></div></div>
-    <div className="settings-section"><div><h3>SFTP 默认打开位置</h3><p>选择文件管理打开在右侧、下方或独立窗口。</p></div><div className="sftp-settings-control"><select aria-label="SFTP 默认打开位置" value={position} onChange={(event) => setPosition(event.target.value as SftpPosition)}><option value="right">右侧</option><option value="bottom">下方</option><option value="window">新窗口</option></select></div></div>
+    <div className="settings-header"><span className="eyebrow">{t('应用')}</span><h1>{t('设置')}</h1><p>{t('管理 OneShell 工作区。')}</p></div>
+    <div className="settings-section"><div><h3>{t('语言')}</h3><p>{t('选择界面显示语言。')}</p></div><div className="sftp-settings-control"><select aria-label={t('语言')} value={language} onChange={(event) => onLanguageChange(event.target.value as 'zh-CN' | 'en-US')}><option value="zh-CN">{t('中文')}</option><option value="en-US">English</option></select></div></div>
+    <div className="settings-section"><div><h3>{t('外观')}</h3><p>{t('选择工作区主题。')}</p></div><div className="theme-switch" role="group" aria-label={t('外观主题')}><button className={theme === 'light' ? 'selected' : ''} aria-pressed={theme === 'light'} onClick={() => onThemeChange('light')}><Sun size={14} /><span>{t('浅色')}</span></button><button className={theme === 'dark' ? 'selected' : ''} aria-pressed={theme === 'dark'} onClick={() => onThemeChange('dark')}><Moon size={14} /><span>{t('暗色')}</span></button></div></div>
+    <div className="settings-section"><div><h3>{t('SFTP 默认打开位置')}</h3><p>{t('选择文件管理打开在右侧、下方或独立窗口。')}</p></div><div className="sftp-settings-control"><select aria-label={t('SFTP 默认打开位置')} value={position} onChange={(event) => setPosition(event.target.value as SftpPosition)}><option value="right">{t('右侧')}</option><option value="bottom">{t('下方')}</option><option value="window">{t('新窗口')}</option></select></div></div>
     <GroupSettings />
   </div>;
 }

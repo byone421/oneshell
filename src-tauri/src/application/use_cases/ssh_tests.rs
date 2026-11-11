@@ -15,10 +15,13 @@ use std::{
 use zeroize::Zeroizing;
 
 #[derive(Default)]
-struct Credentials(Mutex<HashMap<String, String>>, AtomicBool);
+struct Credentials(Mutex<HashMap<String, String>>, AtomicBool, AtomicBool);
 #[async_trait]
 impl CredentialStore for Credentials {
     async fn read(&self, reference: &str) -> Result<Zeroizing<String>> {
+        if self.2.load(Ordering::SeqCst) {
+            return Err(SshError::CredentialUnavailable);
+        }
         self.0
             .lock()
             .unwrap()
@@ -28,6 +31,9 @@ impl CredentialStore for Credentials {
             .ok_or(SshError::CredentialMissing)
     }
     async fn write(&self, reference: &str, secret: Zeroizing<String>) -> Result<()> {
+        if self.2.load(Ordering::SeqCst) {
+            return Err(SshError::CredentialUnavailable);
+        }
         self.0
             .lock()
             .unwrap()
@@ -290,4 +296,96 @@ async fn concurrent_trust_records_never_replace_an_existing_key() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn private_key_passphrase_update_cleanup_and_delete_retry() {
+    let (app, repo, credentials) = setup().await;
+    let mut config = server();
+    config.auth_type = AuthType::PrivateKey;
+    let mut input = save(config, None);
+    input.passphrase = Some("old-passphrase".into());
+    let original = app.save_server(input).await.unwrap();
+    let mut input = save(original.clone(), None);
+    input.passphrase = Some("new-passphrase".into());
+    credentials.1.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        app.save_server(input).await,
+        Err(SshError::CredentialCleanupPending)
+    ));
+    assert_eq!(repo.pending_credential_cleanup().await.unwrap().len(), 1);
+    assert!(app.delete_server(&original.id).await.is_err());
+    assert!(
+        repo.get(&original.id).await.is_ok(),
+        "failed deletion preserves retry information"
+    );
+    credentials.1.store(false, Ordering::SeqCst);
+    app.retry_credential_cleanup(None).await.unwrap();
+    assert!(credentials
+        .read(original.passphrase_ref.as_deref().unwrap())
+        .await
+        .is_err());
+    let updated = repo.get(&original.id).await.unwrap();
+    assert_eq!(
+        credentials
+            .read(updated.passphrase_ref.as_deref().unwrap())
+            .await
+            .unwrap()
+            .as_str(),
+        "new-passphrase"
+    );
+    app.delete_server(&original.id).await.unwrap();
+    assert!(credentials.0.lock().unwrap().is_empty());
+    assert!(repo.get(&original.id).await.is_err());
+}
+
+#[tokio::test]
+async fn unavailable_keyring_never_falls_back_to_database_or_network() {
+    let (app, repo, credentials) = setup().await;
+    let config = server();
+    credentials.2.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        app.save_server(save(config.clone(), Some("unavailable-secret")))
+            .await,
+        Err(SshError::CredentialUnavailable)
+    ));
+    assert!(repo.get(&config.id).await.is_err());
+    assert!(repo.pending_credential_cleanup().await.unwrap().is_empty());
+    assert!(credentials.0.lock().unwrap().is_empty());
+    credentials.2.store(false, Ordering::SeqCst);
+    let saved = app
+        .save_server(save(config, Some("stored-secret")))
+        .await
+        .unwrap();
+    credentials.2.store(true, Ordering::SeqCst);
+    let id = uuid::Uuid::new_v4().to_string();
+    assert!(matches!(
+        ConnectServerUseCase::execute(&app, &saved.id, &id).await,
+        Err(SshError::CredentialUnavailable)
+    ));
+    assert_eq!(
+        app.sessions.get(&id).await.unwrap().status,
+        SshConnectionStatus::Failed
+    );
+    assert!(app.list_connection_history().await.unwrap().is_empty());
+    app.sessions.shutdown().await;
+}
+
+#[tokio::test]
+async fn concurrent_credential_updates_preserve_only_the_committed_reference() {
+    let (app, repo, credentials) = setup().await;
+    let config = server();
+    let (first, second) = tokio::join!(
+        app.save_server(save(config.clone(), Some("first-secret"))),
+        app.save_server(save(config.clone(), Some("second-secret"))),
+    );
+    first.unwrap();
+    second.unwrap();
+    let current = repo.get(&config.id).await.unwrap();
+    let reference = current.credential_ref.unwrap();
+    assert!(credentials.0.lock().unwrap().contains_key(&reference));
+    assert_eq!(credentials.0.lock().unwrap().len(), 1);
+    assert!(repo.pending_credential_cleanup().await.unwrap().is_empty());
+    app.delete_server(&config.id).await.unwrap();
+    assert!(credentials.0.lock().unwrap().is_empty());
 }

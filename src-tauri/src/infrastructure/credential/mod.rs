@@ -53,11 +53,11 @@ impl CredentialStore for OsCredentialStore {
     }
 }
 
-#[cfg(all(test, target_os = "windows"))]
+#[cfg(all(test, any(target_os = "windows", target_os = "macos")))]
 mod tests {
     use super::*;
     #[tokio::test]
-    async fn windows_keyring_create_read_update_delete() {
+    async fn native_keyring_create_read_update_delete() {
         let reference = format!("test:{}", uuid::Uuid::new_v4());
         let store = OsCredentialStore;
         let result: Result<()> = async {
@@ -73,6 +73,7 @@ mod tests {
                 .write(&reference, Zeroizing::new("test-second".into()))
                 .await?;
             assert_eq!(store.read(&reference).await?.as_str(), "test-second");
+            store.delete(&reference).await?;
             store.delete(&reference).await?;
             assert!(matches!(
                 store.read(&reference).await,

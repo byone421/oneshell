@@ -26,6 +26,7 @@ keyring = { version = "3.6.3", features = ["windows-native", "apple-native", "sy
 uuid = { version = "1", features = ["v4", "serde"] }
 zeroize = "1"
 tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry"] }
 russh-sftp = "=2.1.1"
 rfd = "0.16"
 sha2 = "0.10"

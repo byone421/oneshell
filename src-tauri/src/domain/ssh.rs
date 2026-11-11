@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 #[derive(Debug, thiserror::Error, Clone, Serialize)]
-#[serde(tag = "code", content = "message", rename_all = "camelCase")]
+#[serde(into = "PublicError")]
 pub enum SshError {
     #[error("{0}")]
     InvalidInput(String),
@@ -55,6 +55,71 @@ pub enum SshError {
     DatabaseError,
     #[error("内部任务失败")]
     InternalError,
+}
+
+#[derive(Serialize)]
+struct PublicError {
+    code: &'static str,
+    category: &'static str,
+    message: String,
+}
+
+impl From<SshError> for PublicError {
+    fn from(error: SshError) -> Self {
+        let code = match &error {
+            SshError::InvalidInput(_) => "invalidInput",
+            SshError::ServerNotFound => "serverNotFound",
+            SshError::SessionClosed => "sessionClosed",
+            SshError::TerminalError => "terminalError",
+            SshError::MonitorError => "monitorError",
+            SshError::MonitorUnsupported => "monitorUnsupported",
+            SshError::SftpError => "sftpError",
+            SshError::TransferError => "transferError",
+            SshError::FileExists => "fileExists",
+            SshError::FileChanged => "fileChanged",
+            SshError::EditFileTooLarge => "editFileTooLarge",
+            SshError::EditTargetUnavailable => "editTargetUnavailable",
+            SshError::SystemEditorError => "systemEditorError",
+            SshError::ExternalCopyChanged => "externalCopyChanged",
+            SshError::TransferCancelled => "transferCancelled",
+            SshError::ConnectionTimeout => "connectionTimeout",
+            SshError::NetworkError => "networkError",
+            SshError::AuthenticationFailed => "authenticationFailed",
+            SshError::InvalidPrivateKey => "invalidPrivateKey",
+            SshError::HostKeyMismatch => "hostKeyMismatch",
+            SshError::CredentialMissing => "credentialMissing",
+            SshError::CredentialUnavailable => "credentialUnavailable",
+            SshError::CredentialCleanupPending => "credentialCleanupPending",
+            SshError::DatabaseError => "databaseError",
+            SshError::InternalError => "internalError",
+        };
+        let category = match &error {
+            SshError::NetworkError => "NetworkError",
+            SshError::ConnectionTimeout => "ConnectionTimeout",
+            SshError::AuthenticationFailed | SshError::InvalidPrivateKey => "AuthenticationFailed",
+            SshError::HostKeyMismatch => "HostKeyMismatch",
+            SshError::SessionClosed | SshError::TerminalError => "SessionClosed",
+            SshError::MonitorError | SshError::MonitorUnsupported => "MonitorError",
+            SshError::TransferError | SshError::TransferCancelled => "TransferError",
+            SshError::SftpError
+            | SshError::FileExists
+            | SshError::FileChanged
+            | SshError::EditFileTooLarge
+            | SshError::EditTargetUnavailable
+            | SshError::SystemEditorError
+            | SshError::ExternalCopyChanged => "SftpError",
+            SshError::CredentialMissing
+            | SshError::CredentialUnavailable
+            | SshError::CredentialCleanupPending => "CredentialError",
+            SshError::InvalidInput(_) => "ValidationError",
+            _ => "InternalError",
+        };
+        Self {
+            code,
+            category,
+            message: error.to_string(),
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, SshError>;
@@ -208,6 +273,8 @@ pub trait HostKeyRepository: Send + Sync {
     async fn get_host_key(&self, host: &str, port: u16) -> Result<Option<HostKey>>;
     /// Insert only: a conflicting existing key must never be overwritten.
     async fn trust(&self, key: &HostKey) -> Result<()>;
+    /// Remove only the record the user inspected, never a concurrently replaced key.
+    async fn forget(&self, key: &HostKey) -> Result<()>;
 }
 
 #[async_trait]
@@ -229,4 +296,29 @@ pub trait SshSessions: Send + Sync {
 
 pub trait SshEvents: Send + Sync {
     fn emit(&self, event: &str, session: &SshSession);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn errors_keep_stable_codes_safe_messages_and_shared_categories() {
+        for (error, category) in [
+            (SshError::NetworkError, "NetworkError"),
+            (SshError::ConnectionTimeout, "ConnectionTimeout"),
+            (SshError::AuthenticationFailed, "AuthenticationFailed"),
+            (SshError::HostKeyMismatch, "HostKeyMismatch"),
+            (SshError::SessionClosed, "SessionClosed"),
+            (SshError::SftpError, "SftpError"),
+            (SshError::TransferError, "TransferError"),
+            (SshError::MonitorError, "MonitorError"),
+            (SshError::CredentialUnavailable, "CredentialError"),
+            (SshError::InternalError, "InternalError"),
+        ] {
+            let value = serde_json::to_value(&error).unwrap();
+            assert_eq!(value["category"], category);
+            assert_eq!(value["message"], error.to_string());
+            assert!(value["code"].is_string());
+        }
+    }
 }

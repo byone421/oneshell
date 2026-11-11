@@ -1,4 +1,4 @@
-import type { SshGateway } from '@/domain/entities/server';
+import type { HostKey, SshGateway } from '@/domain/entities/server';
 
 export function createSshUseCases(gateway: SshGateway) {
   return {
@@ -7,6 +7,8 @@ export function createSshUseCases(gateway: SshGateway) {
     getStatus: (sessionId: string) => gateway.getStatus(sessionId),
     list: () => gateway.list(),
     confirmHost: (sessionId: string, accept: boolean) => gateway.confirmHost(sessionId, accept),
+    serverHostKey: (serverId: string) => gateway.serverHostKey(serverId),
+    forgetHostKey: (key: HostKey) => gateway.forgetHostKey(key),
     subscribe: (callback: Parameters<SshGateway['subscribe']>[0]) => gateway.subscribe(callback)
   };
 }

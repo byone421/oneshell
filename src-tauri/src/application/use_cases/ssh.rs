@@ -1,7 +1,11 @@
 use crate::domain::connection_history::{ConnectionHistory, ConnectionRecord};
 use crate::domain::ssh::*;
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+    time::Duration,
+};
 use zeroize::Zeroizing;
 
 pub struct SshApplication {
@@ -10,7 +14,7 @@ pub struct SshApplication {
     pub hosts: Arc<dyn HostKeyRepository>,
     pub sessions: Arc<dyn SshSessions>,
     history: Arc<dyn ConnectionHistory>,
-    configuration: tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    configuration: tokio::sync::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
 }
 
 #[derive(Deserialize)]
@@ -85,7 +89,10 @@ impl SshApplication {
                 }
             } else if let Some(secret) = value {
                 let reference = format!("server:{}:{}", server.id, uuid::Uuid::new_v4());
-                self.servers.queue_credential_cleanup(&reference).await?;
+                if let Err(error) = self.servers.queue_credential_cleanup(&reference).await {
+                    self.rollback_credentials(created).await;
+                    return Err(error);
+                }
                 if let Err(error) = self
                     .credentials
                     .write(&reference, Zeroizing::new(secret))
@@ -111,6 +118,7 @@ impl SshApplication {
                 .delete(reference)
                 .await
                 .map_err(|_| SshError::CredentialCleanupPending)?;
+            self.servers.finish_credential_cleanup(reference).await?;
         }
         if !server.pending_credential_deletions.is_empty() {
             server.pending_credential_deletions.clear();
@@ -217,14 +225,24 @@ impl SshApplication {
         self.history.clear().await
     }
 
+    pub async fn forget_host_key(&self, key: &HostKey) -> Result<()> {
+        self.hosts.forget(key).await
+    }
+
+    pub async fn server_host_key(&self, server_id: &str) -> Result<Option<HostKey>> {
+        let server = self.servers.get(server_id).await?;
+        self.hosts.get_host_key(&server.host, server.port).await
+    }
+
     async fn server_lock(&self, id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        let lock = self
-            .configuration
-            .lock()
-            .await
-            .entry(id.into())
-            .or_default()
-            .clone();
+        let mut locks = self.configuration.lock().await;
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        let lock = locks.get(id).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let lock = Arc::new(tokio::sync::Mutex::new(()));
+            locks.insert(id.into(), Arc::downgrade(&lock));
+            lock
+        });
+        drop(locks);
         lock.lock_owned().await
     }
 

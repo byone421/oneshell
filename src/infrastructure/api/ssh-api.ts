@@ -14,6 +14,8 @@ export const sshGateway: SshGateway = {
   async getStatus(sessionId) { desktop(); return invoke('ssh_get_status', { sessionId }); },
   async list() { desktop(); return invoke('ssh_list_sessions'); },
   async confirmHost(sessionId, accept) { desktop(); return invoke('ssh_confirm_host_key', { sessionId, accept }); },
+  async serverHostKey(serverId) { desktop(); return invoke('ssh_server_host_key', { serverId }); },
+  async forgetHostKey(key) { desktop(); return invoke('ssh_forget_host_key', { key }); },
   async subscribe(callback) {
     desktop();
     const unlisten: (() => void)[] = [];
@@ -37,6 +39,9 @@ export function saveServer(server: Server, values: ServerFormValues) {
 }
 
 const messages: Record<string, string> = {
+  terminalError: '终端通道已关闭或请求被拒绝', sftpError: 'SFTP 操作失败，请检查权限、路径和连接',
+  transferError: '文件传输失败，请检查连接、文件权限及可用磁盘空间', transferCancelled: '传输已取消',
+  fileExists: '目标已存在，需要明确确认覆盖',
   monitorError: '监控采集失败，请检查 Linux 系统接口、命令权限和 SSH 连接', monitorUnsupported: '当前仅支持 Linux 远程服务器监控',
   serverNotFound: '服务器配置不存在', sessionClosed: '会话已关闭',
   connectionTimeout: '连接超时，请检查地址、端口和网络', networkError: '无法连接 SSH 服务器，请检查网络和 SSH 服务',
@@ -53,7 +58,7 @@ export function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const e = error as SshError;
-    return messages[e.code] ?? e.message ?? '操作失败';
+    return messages[e.code] ?? (e.code === 'invalidInput' ? e.message : undefined) ?? '操作失败，请稍后重试';
   }
   return '操作失败，请稍后重试';
 }
