@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { ChevronDown, ChevronUp } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, FolderTree, Monitor, Unplug } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
 import type { TerminalTab } from '@/domain/entities/terminal';
 import { createTerminalInput, createTerminalUseCases } from '@/application/use-cases/terminal';
@@ -18,7 +18,7 @@ import { windowApi } from '@/infrastructure/api/window-api';
 import { renderQuickCommand } from '@/application/use-cases/quick-commands';
 
 const useCases = createTerminalUseCases(terminalGateway);
-export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolean }) {
+export function TerminalView({ tab, active, rightPanel, onTogglePanel }: { tab: TerminalTab; active: boolean; rightPanel: 'sftp' | 'monitor' | 'services' | null; onTogglePanel: (panel: 'sftp' | 'monitor' | 'services') => void }) {
   const { t } = useI18n();
   const element = useRef<HTMLDivElement>(null);
   const runtime = useRef<{ terminal: Terminal; fit: () => void; search: SearchAddon; sendCommand: (command: string) => boolean } | null>(null);
@@ -161,8 +161,14 @@ export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolea
       <button onClick={() => void reconnect()}>{t('重连')}</button>
       <button onClick={() => { runtime.current?.terminal.clear(); runtime.current?.terminal.focus(); }}>{t('清屏')}</button>
       <button onClick={() => setSearching((s) => !s)}>{t('搜索')}</button>
-      <span className="toolbar-spacer" /><small>{t(status)}</small>
-      <button onClick={() => void useSshStore.getState().disconnect(tab.sessionId)}>{t('断开 SSH')}</button>
+      <span className="toolbar-spacer" />
+      {sessionStatus === 'connected' && <>
+        <button className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={t('远程文件管理（SFTP）')} aria-label={t('文件')} aria-pressed={rightPanel === 'sftp'} onClick={() => onTogglePanel('sftp')}><FolderTree size={14} /><span>{t('文件')}</span></button>
+        <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={t('服务器监控')} aria-label={t('监控')} aria-pressed={rightPanel === 'monitor'} onClick={() => onTogglePanel('monitor')}><Monitor size={14} /><span>{t('监控')}</span></button>
+        <button className={`tool-toggle ${rightPanel === 'services' ? 'active' : ''}`} title={t('systemctl 服务管理')} aria-label={t('服务')} aria-pressed={rightPanel === 'services'} onClick={() => onTogglePanel('services')}><Activity size={14} /><span>{t('服务')}</span></button>
+      </>}
+      {status !== '已连接' && <small>{t(status)}</small>}
+      <button className="tool-toggle" onClick={() => void useSshStore.getState().disconnect(tab.sessionId)}><Unplug size={14} /><span>{t('断开 SSH')}</span></button>
     </div>
     {searching && <div className="terminal-search"><input autoFocus aria-label={t('搜索终端输出')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); } if (e.key === 'Escape') { setSearching(false); runtime.current?.terminal.focus(); } }} placeholder={t('搜索终端输出')} /><button onClick={() => find(true)}>{t('上一个')}</button><button onClick={() => find()}>{t('下一个')}</button><button onClick={() => { setSearching(false); runtime.current?.search.clearDecorations(); runtime.current?.terminal.focus(); }}>{t('关闭')}</button></div>}
     {error && <div className="terminal-error" role="alert">{error}</div>}

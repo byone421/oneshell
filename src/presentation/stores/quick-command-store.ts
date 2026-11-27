@@ -25,8 +25,16 @@ function readCommands(): QuickCommand[] {
   } catch { return []; }
 }
 
-export const useQuickCommandStore = create<{ commands: QuickCommand[]; save: (command: QuickCommand) => void; remove: (id: string) => void }>((set) => ({
+function readGroupOrder(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem('oneshell-quick-command-groups') ?? '[]');
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+  } catch { return []; }
+}
+
+export const useQuickCommandStore = create<{ commands: QuickCommand[]; groupOrder: string[]; save: (command: QuickCommand) => void; remove: (id: string) => void; reorderGroups: (groups: string[]) => void }>((set) => ({
   commands: readCommands(),
+  groupOrder: readGroupOrder(),
   save(command) {
     set((state) => {
       const commands = state.commands.some((item) => item.id === command.id)
@@ -42,10 +50,18 @@ export const useQuickCommandStore = create<{ commands: QuickCommand[]; save: (co
       localStorage.setItem('oneshell-quick-commands', JSON.stringify(commands));
       return { commands };
     });
+  },
+  reorderGroups(groups) {
+    localStorage.setItem('oneshell-quick-command-groups', JSON.stringify(groups));
+    set({ groupOrder: groups });
   }
 }));
 
 window.addEventListener('storage', (event) => {
   if (event.key !== 'oneshell-quick-commands') return;
   useQuickCommandStore.setState({ commands: readCommands() });
+});
+
+window.addEventListener('storage', (event) => {
+  if (event.key === 'oneshell-quick-command-groups') useQuickCommandStore.setState({ groupOrder: readGroupOrder() });
 });

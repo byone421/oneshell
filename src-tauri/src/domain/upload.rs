@@ -33,6 +33,7 @@ pub struct UploadSource {
 #[async_trait]
 pub trait LocalFiles: Send + Sync {
     async fn list(&self, path: Option<&str>) -> Result<LocalListing>;
+    async fn create(&self, parent: &str, name: &str, is_directory: bool) -> Result<()>;
     async fn read_text(&self, path: &str) -> Result<(String, u64)>;
     async fn write_text(&self, path: &str, content: &str, expected: &str) -> Result<()>;
     async fn rename(&self, path: &str, name: &str) -> Result<()>;

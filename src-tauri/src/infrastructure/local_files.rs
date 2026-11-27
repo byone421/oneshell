@@ -44,6 +44,52 @@ fn io(error: std::io::Error) -> SshError {
     tracing::warn!(%error, "Local file browsing failed");
     SshError::InvalidInput("无法读取本地路径，请检查路径及权限".into())
 }
+
+fn ignore_missing(result: std::io::Result<()>) -> Result<()> {
+    match result {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(io),
+    }
+}
+
+fn local_destination_error(error: std::io::Error) -> SshError {
+    match error.kind() {
+        std::io::ErrorKind::AlreadyExists => SshError::InvalidInput("目标名称已存在".into()),
+        std::io::ErrorKind::Unsupported => {
+            SshError::InvalidInput("此文件系统不支持无覆盖的重命名".into())
+        }
+        _ => io(error),
+    }
+}
+
+fn local_name(name: &str) -> Result<&str> {
+    file_name(name)?;
+    #[cfg(windows)]
+    {
+        let stem = name.split('.').next().unwrap_or_default().trim_end();
+        let upper = stem.to_ascii_uppercase();
+        let reserved_port = upper
+            .strip_prefix("COM")
+            .or_else(|| upper.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            });
+        if name.contains(['<', '>', ':', '"', '|', '?', '*'])
+            || name.ends_with(['.', ' '])
+            || matches!(
+                upper.as_str(),
+                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+            )
+            || reserved_port
+        {
+            return Err(SshError::InvalidInput("文件名无效".into()));
+        }
+    }
+    Ok(name)
+}
 #[async_trait]
 impl LocalFiles for NativeLocalFiles {
     async fn list(&self, path: Option<&str>) -> Result<LocalListing> {
@@ -89,6 +135,19 @@ impl LocalFiles for NativeLocalFiles {
             parent: path.parent().map(text).transpose()?,
             files,
         })
+    }
+    async fn create(&self, parent: &str, name: &str, is_directory: bool) -> Result<()> {
+        let parent = Path::new(parent);
+        if !parent.is_absolute() {
+            return Err(SshError::InvalidInput("本地路径无效".into()));
+        }
+        let path = parent.join(local_name(name)?);
+        let result = if is_directory {
+            tokio::fs::create_dir(path).await
+        } else {
+            tokio::fs::File::create_new(path).await.map(drop)
+        };
+        result.map_err(local_destination_error)
     }
     async fn read_text(&self, path: &str) -> Result<(String, u64)> {
         let path = Path::new(path);
@@ -145,7 +204,7 @@ impl LocalFiles for NativeLocalFiles {
         tokio::fs::write(path, content).await.map_err(io)
     }
     async fn rename(&self, path: &str, name: &str) -> Result<()> {
-        file_name(name)?;
+        local_name(name)?;
         let source = Path::new(path);
         if !source.is_absolute() {
             return Err(SshError::InvalidInput("本地路径无效".into()));
@@ -154,25 +213,45 @@ impl LocalFiles for NativeLocalFiles {
             .parent()
             .ok_or_else(|| SshError::InvalidInput("不能重命名磁盘根目录".into()))?
             .join(name);
-        if target != source && tokio::fs::symlink_metadata(&target).await.is_ok() {
-            return Err(SshError::InvalidInput("目标名称已存在".into()));
+        if target == source {
+            return tokio::fs::symlink_metadata(source)
+                .await
+                .map(drop)
+                .map_err(io);
         }
-        tokio::fs::rename(source, target).await.map_err(io)
+        let source = source.to_path_buf();
+        tokio::task::spawn_blocking(move || renamore::rename_exclusive(source, target))
+            .await
+            .map_err(std::io::Error::other)
+            .map_err(io)?
+            .map_err(local_destination_error)
     }
     async fn remove(&self, path: &str) -> Result<()> {
         let path = Path::new(path);
         if !path.is_absolute() {
             return Err(SshError::InvalidInput("本地路径无效".into()));
         }
-        if path.parent().is_none() {
+        if path.file_name().is_none() {
             return Err(SshError::InvalidInput("不能删除磁盘根目录".into()));
         }
-        let attrs = tokio::fs::symlink_metadata(path).await.map_err(io)?;
-        if attrs.is_dir() && !attrs.file_type().is_symlink() {
-            tokio::fs::remove_dir_all(path).await.map_err(io)
-        } else {
-            tokio::fs::remove_file(path).await.map_err(io)
+        let file_type = match tokio::fs::symlink_metadata(path).await {
+            Ok(attrs) => attrs.file_type(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(io(error)),
+        };
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileTypeExt;
+            if file_type.is_symlink_dir() {
+                return ignore_missing(tokio::fs::remove_dir(path).await);
+            }
         }
+        let result = if file_type.is_dir() {
+            tokio::fs::remove_dir_all(path).await
+        } else {
+            tokio::fs::remove_file(path).await
+        };
+        ignore_missing(result)
     }
     async fn scan(&self, path: &str, abort: Arc<AtomicBool>) -> Result<UploadSource> {
         let root = Path::new(path);
@@ -247,6 +326,51 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn local_create_keeps_existing_items_and_rejects_invalid_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let filesystem = NativeLocalFiles {
+            home: temp.path().to_owned(),
+        };
+        let parent = temp.path().to_str().unwrap();
+        filesystem
+            .create(parent, "新文件.txt", false)
+            .await
+            .unwrap();
+        let file = temp.path().join("新文件.txt");
+        assert_eq!(tokio::fs::metadata(&file).await.unwrap().len(), 0);
+        tokio::fs::write(&file, "keep").await.unwrap();
+        assert!(filesystem
+            .create(parent, "新文件.txt", false)
+            .await
+            .is_err());
+        assert_eq!(tokio::fs::read_to_string(&file).await.unwrap(), "keep");
+
+        filesystem.create(parent, "新目录", true).await.unwrap();
+        assert!(temp.path().join("新目录").is_dir());
+        assert!(filesystem.create(parent, "新目录", true).await.is_err());
+        let other = temp.path().join("other.txt");
+        tokio::fs::write(&other, "other").await.unwrap();
+        assert!(filesystem
+            .rename(file.to_str().unwrap(), "other.txt")
+            .await
+            .is_err());
+        assert_eq!(tokio::fs::read_to_string(other).await.unwrap(), "other");
+        assert_eq!(tokio::fs::read_to_string(file).await.unwrap(), "keep");
+        assert!(filesystem
+            .create(parent, "../outside", false)
+            .await
+            .is_err());
+        assert!(filesystem
+            .create("relative", "file.txt", false)
+            .await
+            .is_err());
+        #[cfg(windows)]
+        for name in ["other.txt:stream", "NUL.txt", "name."] {
+            assert!(filesystem.create(parent, name, false).await.is_err());
+        }
+    }
+
+    #[tokio::test]
     async fn unicode_paths_support_listing_scanning_and_rename() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("OneShell 中文 空格");
@@ -284,6 +408,7 @@ mod tests {
         assert!(renamed.is_file());
         filesystem.remove(renamed.to_str().unwrap()).await.unwrap();
         assert!(!renamed.exists());
+        filesystem.remove(renamed.to_str().unwrap()).await.unwrap();
         assert!(filesystem.list(Some("relative/path")).await.is_err());
     }
 

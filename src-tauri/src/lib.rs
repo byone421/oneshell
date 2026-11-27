@@ -182,6 +182,7 @@ pub fn run() {
             interfaces::commands::sftp::transfer_cancel,
             interfaces::commands::sftp::transfer_list,
             interfaces::commands::upload::local_list,
+            interfaces::commands::upload::local_create,
             interfaces::commands::upload::local_rename,
             interfaces::commands::upload::local_remove,
             interfaces::commands::upload::local_read_text,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, File, FilePlus, Folder, FolderPlus, Info, KeyRound, Link, Pencil, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, File, FilePlus, Folder, FolderPlus, Info, KeyRound, Link, Pencil, RefreshCw, Square, SquareCheck, Trash2, Upload, X } from 'lucide-react';
 import type { EditableFile, ExternalEditInfo, RemoteFile, TransferRequest } from '@/domain/entities/sftp';
 import type { Server } from '@/domain/entities/server';
 import { downloadRequests, parentPath } from '@/application/use-cases/sftp';
@@ -95,6 +95,8 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
   lockRef.current = interactionLocked;
   useEffect(() => { onInteractionLockChange?.(interactionLocked); return () => onInteractionLockChange?.(false); }, [interactionLocked, onInteractionLockChange]);
   const chosen = files.filter((file) => selected.includes(file.path));
+  const allSelected = files.length > 0 && chosen.length === files.length;
+  const selectAllLabel = t(allSelected ? '取消全选' : '全选');
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const resume = useCallback(() => { closingWindow.current = false; setClosing(false); setRetry((value) => value + 1); }, []);
   const prepareClose = useCallback(async () => {
@@ -396,10 +398,14 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
       <div className="sftp-toolbar">
         <button className="icon-button" title={t('新建文件')} aria-label={t('新建文件')} disabled={!browserId || busy || loading} onClick={() => action('create-file')}><FilePlus size={15} /></button>
         <button className="icon-button" title={t('新建目录')} aria-label={t('新建目录')} disabled={!browserId || busy || loading} onClick={() => action('mkdir')}><FolderPlus size={15} /></button>
-        <span className="toolbar-spacer" /><small>{files.length} {t('项')}</small>
         <button className="icon-button" title={t('下载选中项到本地目录')} aria-label={t('下载选中文件')} disabled={!chosen.length || chosen.some((file) => !['file', 'directory'].includes(file.fileType)) || !localPath || localLoading || busy || loading || !browserId} onClick={() => download(chosen)}><Download size={15} /></button>
         <button className="icon-button" title={t('重命名')} aria-label={t('重命名')} disabled={chosen.length !== 1 || busy} onClick={() => action('rename')}><Pencil size={14} /></button>
         <button className="icon-button" title={t('删除选中项')} aria-label={t('删除选中项')} disabled={!chosen.length || busy} onClick={() => action('delete')}><Trash2 size={14} /></button>
+        <button className="icon-button" title={selectAllLabel} aria-label={selectAllLabel} disabled={!files.length || !browserId || busy || loading}
+          onClick={() => { setProperties(null); setSelected(allSelected ? [] : files.map((file) => file.path)); }}>
+          {allSelected ? <SquareCheck size={15} aria-hidden="true" /> : <Square size={15} aria-hidden="true" />}
+        </button>
+        <small className="sftp-file-count">{t('{selected}项选中，总共{total}项', { selected: chosen.length, total: files.length })}</small>
       </div>
       <div ref={remoteList} onScroll={(event) => remote.patch({ scrollTop: event.currentTarget.scrollTop })} className="sftp-files" aria-busy={loading}>
         <table aria-label={t('远程文件列表')}><thead><tr>{([{ column: 'name', label: '名称' }, { column: 'size', label: '大小' }, { column: 'type', label: '类型' }, { column: 'modified', label: '修改时间' }, { column: 'permissions', label: '权限' }, { column: 'owner', label: '所有者' }] as const).map(({ column, label }) => <th key={column} aria-sort={sort?.column === column ? sort.direction : undefined}><FileSortButton column={column} label={t(label)} sort={sort} onSort={changeSort} /></th>)}</tr></thead><tbody>

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Monitor, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import type { ServerFormValues } from '@/application/dto/server-form';
 import { useServerStore } from '@/presentation/stores/server-store';
@@ -35,12 +35,22 @@ type Theme = 'light' | 'dark';
 
 const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: '', authType: 'password', groupId: null, remark: '' };
 
+function serverFormValues(server: Server): ServerFormValues {
+  return {
+    name: server.name, host: server.host, port: server.port, username: server.username,
+    authType: server.authType, groupId: server.groupId, remark: server.remark ?? '',
+    privateKeyPath: server.privateKeyPath,
+    sftpLocalPath: server.sftpLocalPath ?? '', sftpRemotePath: server.sftpRemotePath ?? ''
+  };
+}
+
 function MainApp() {
   const { t, language, setLanguage } = useI18n();
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [search, setSearch] = useState('');
-  const [editing, setEditing] = useState<Server | null>(null);
-  const [showForm, setShowForm] = useState(false);
+  const [serverForm, setServerForm] = useState<{ initial: ServerFormValues; editingId?: string } | null>(null);
+  const [serverMenu, setServerMenu] = useState<{ server: Server; trigger: HTMLButtonElement; left: number; top: number } | null>(null);
+  const editingId = serverForm?.editingId;
   const [rightPanel, setRightPanel] = useState<'sftp' | 'monitor' | 'services' | null>(null);
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [favorites, setFavorites] = useState<string[]>([]);
@@ -49,6 +59,9 @@ function MainApp() {
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
   const [reordering, setReordering] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light');
+  const [showTabNumbers, setShowTabNumbers] = useState(() => localStorage.getItem('oneshell-show-tab-numbers') === 'true');
+  const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+  const [renamingTab, setRenamingTab] = useState<{ tabId: string; title: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const { servers, groups, selectedId, select, add, update, remove, load, error, reorderGroups } = useServerStore();
   const [sshError, setSshError] = useState<string | null>(null);
@@ -106,7 +119,7 @@ function MainApp() {
   }, [reportWindowError]);
   const filtered = useMemo(() => servers.filter((server) => `${server.name} ${server.host} ${server.username}`.toLowerCase().includes(search.toLowerCase())), [servers, search]);
   const selected = servers.find((server) => server.id === selectedId) ?? null;
-  const { tabs, activeId, select: selectTab, remove: closeTab, next: nextTab, open: openTerminal } = useTerminalStore();
+  const { tabs, activeId, select: selectTab, rename: renameTab, remove: closeTab, next: nextTab, open: openTerminal } = useTerminalStore();
   const activeTab = tabs.find((tab) => tab.id === activeId);
   const activeSessionId = activeTab?.sessionId ?? null;
   const activeServerName = servers.find((server) => server.id === activeTab?.serverId)?.name ?? activeTab?.title;
@@ -140,11 +153,48 @@ function MainApp() {
   useEffect(() => {
     localStorage.setItem('oneshell-theme', theme);
   }, [theme]);
+  useEffect(() => {
+    localStorage.setItem('oneshell-show-tab-numbers', String(showTabNumbers));
+  }, [showTabNumbers]);
 
-  const openCreate = () => { setEditing(null); setShowForm(true); };
-  const openEdit = (server: Server) => { setEditing(server); setShowForm(true); };
+  const openTabMenu = (event: MouseEvent, tabId: string) => {
+    event.preventDefault();
+    const tab = tabs.find((item) => item.id === tabId);
+    if (!tab) return;
+    selectTab(tabId);
+    setActiveView('servers');
+    setTabMenu({ tabId, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 210)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 235)) });
+  };
+  const renameContextTab = () => {
+    const tab = tabs.find((item) => item.id === tabMenu?.tabId);
+    if (!tab) return;
+    setRenamingTab({ tabId: tab.id, title: tab.title });
+    setTabMenu(null);
+  };
+  const closeContextTabs = (keep: (index: number) => boolean) => {
+    tabs.forEach((tab, index) => { if (!keep(index)) closeTab(tab.id); });
+    setTabMenu(null);
+  };
+
+  const openCreate = () => setServerForm({ initial: emptyForm });
+  const openEdit = (server: Server) => setServerForm({ initial: serverFormValues(server), editingId: server.id });
+  const openCopy = (server: Server) => setServerForm({
+    initial: { ...serverFormValues(server), name: t('{name} 的副本', { name: server.name }) }
+  });
+  const openServerMenu = (server: Server, trigger: HTMLButtonElement) => {
+    const { top, bottom, right } = trigger.getBoundingClientRect();
+    setServerMenu({ server, trigger, left: Math.max(8, right - 156), top: bottom + 80 <= window.innerHeight ? bottom + 4 : top - 76 });
+  };
+  const closeServerMenu = () => {
+    serverMenu?.trigger.focus();
+    setServerMenu(null);
+  };
+  const closeServerForm = () => setServerForm(null);
   const focusServerSearch = () => { setActiveView('servers'); setCollapsed(false); requestAnimationFrame(() => searchRef.current?.focus()); };
-  const save = async (values: ServerFormValues) => { await (editing ? update(editing.id, values) : add(values)); setShowForm(false); };
+  const save = async (values: ServerFormValues) => {
+    await (editingId ? update(editingId, values) : add(values));
+    closeServerForm();
+  };
   const toggleFavorite = (id: string) => setFavorites((current) => current.includes(id) ? current.filter((favorite) => favorite !== id) : [...current, id]);
   const toggleGroup = (id: string) => setCollapsedGroups((current) => current.includes(id) ? current.filter((group) => group !== id) : [...current, id]);
   const moveGroup = async (id: string, targetId: string, after: boolean) => {
@@ -166,7 +216,7 @@ function MainApp() {
   }} onKeyDownCapture={(event) => {
     const target = event.target instanceof Element ? event.target : null;
     const editingField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]')) && !target?.closest('.xterm');
-    const action = terminalShortcut(event.nativeEvent, editingField || showForm || Boolean(target?.closest('[role="dialog"], [role="alertdialog"]')));
+    const action = terminalShortcut(event.nativeEvent, editingField || Boolean(serverForm) || Boolean(target?.closest('[role="dialog"], [role="alertdialog"]')));
     if (!action) return;
     event.preventDefault(); event.stopPropagation();
     if (action === 'new') newTerminal();
@@ -178,11 +228,6 @@ function MainApp() {
     <header className="topbar" data-tauri-drag-region>
       <div className="brand"><img className="brand-mark" src={appIcon} alt="" width={21} height={21} /><span>OneShell</span></div>
       <div className="topbar-spacer" />
-      <div className="topbar-tools">
-        <button className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={connected ? t('远程文件管理（SFTP）') : t('请先连接服务器')} aria-label={t('文件')} aria-pressed={rightPanel === 'sftp'} disabled={!connected} onClick={() => togglePanel('sftp')}><FolderTree size={14} /><span>{t('文件')}</span></button>
-        <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={connected ? t('服务器监控') : t('请先连接服务器')} aria-label={t('监控')} aria-pressed={rightPanel === 'monitor'} disabled={!connected} onClick={() => togglePanel('monitor')}><Monitor size={14} /><span>{t('监控')}</span></button>
-        <button className={`tool-toggle ${rightPanel === 'services' ? 'active' : ''}`} title={connected ? t('systemctl 服务管理') : t('请先连接服务器')} aria-label={t('服务')} aria-pressed={rightPanel === 'services'} disabled={!connected} onClick={() => togglePanel('services')}><Activity size={14} /><span>{t('服务')}</span></button>
-      </div>
       <button className="icon-button theme-toggle" title={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} aria-label={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
       <button className="icon-button top-settings" title={t('设置')} aria-label={t('设置')} onClick={() => setActiveView('settings')}><Settings size={16} /></button>
       <WindowControls onError={reportWindowError} />
@@ -193,6 +238,16 @@ function MainApp() {
       <p id="close-blocked-description">{t('仍有独立 SFTP 窗口打开。请先关闭这些窗口，或将它们移回主窗口，再关闭应用。')}</p>
       <div className="dialog-footer"><button type="button" className="primary-button" autoFocus onClick={() => setCloseBlocked(false)}>{t('知道了')}</button></div>
     </section></div>}
+    {renamingTab && <div className="modal-backdrop"><form className="dialog sftp-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-tab-title" onSubmit={(event) => {
+      event.preventDefault();
+      const title = renamingTab.title.trim();
+      if (title) renameTab(renamingTab.tabId, title);
+      setRenamingTab(null);
+    }} onKeyDown={(event) => { if (event.key === 'Escape') setRenamingTab(null); }}>
+      <h2 id="rename-tab-title">{t('重命名选项卡')}</h2>
+      <label className="full-field">{t('选项卡名称')}<input autoFocus required value={renamingTab.title} onChange={(event) => setRenamingTab({ ...renamingTab, title: event.target.value })} /></label>
+      <div className="dialog-footer"><button type="button" className="secondary-button" onClick={() => setRenamingTab(null)}>{t('取消')}</button><button type="submit" className="primary-button" disabled={!renamingTab.title.trim()}>{t('确定')}</button></div>
+    </form></div>}
     <ExitConfirmation />
     <div className={`app-body ${collapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className="sidebar">
@@ -206,7 +261,7 @@ function MainApp() {
         </div>
 
         {!collapsed && <div className="server-navigation">
-          {favorites.length > 0 && <section className="server-section"><div className="section-title"><span>{t('收藏')}</span></div>{servers.filter((server) => favorites.includes(server.id)).map((server) => <ServerRow key={`favorite-${server.id}`} server={server} selected={selectedId === server.id} favorite onSelect={() => chooseServer(server.id)} onEdit={() => openEdit(server)} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}</section>}
+          {favorites.length > 0 && <section className="server-section"><div className="section-title"><span>{t('收藏')}</span></div>{servers.filter((server) => favorites.includes(server.id)).map((server) => <ServerRow key={`favorite-${server.id}`} server={server} selected={selectedId === server.id} favorite onSelect={() => chooseServer(server.id)} onOpenMenu={openServerMenu} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}</section>}
           <section className="server-section"><div className="section-title"><span>{t('服务器分组')}</span><span className="demo-label">{isDesktop() ? t('本地配置') : t('演示')}</span></div>{[...groups, { id: null, name: t('未分组'), color: '#9ca3af' }].map((group) => {
             const groupServers = filtered.filter((server) => server.groupId === group.id);
             const isCollapsed = collapsedGroups.includes(group.id ?? 'ungrouped');
@@ -215,7 +270,7 @@ function MainApp() {
                 <button className="group-heading" onClick={() => toggleGroup(group.id ?? 'ungrouped')} aria-expanded={!isCollapsed}><ChevronDown size={14} className={isCollapsed ? 'rotated' : ''} /><span className="group-color-dot" style={{ backgroundColor: group.color }} aria-hidden="true" /><span>{group.name}</span><span className="group-count">{groupServers.length}</span></button>
                 {group.id && <button className="group-drag-handle" draggable={!reordering} disabled={reordering} title={t('拖动排序，或使用上下方向键')} aria-label={`${t('调整分组')} ${group.name}`} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', group.id!); setDraggedGroup(group.id); }} onDragEnd={() => { setDraggedGroup(null); setDropTarget(null); }} onKeyDown={(event) => { if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return; event.preventDefault(); const index = groups.findIndex((item) => item.id === group.id); const target = groups[index + (event.key === 'ArrowUp' ? -1 : 1)]; if (target) void moveGroup(group.id!, target.id, event.key === 'ArrowDown'); }}><GripVertical size={14} /></button>}
               </div>
-              {!isCollapsed && groupServers.map((server) => <ServerRow key={server.id} server={server} selected={selectedId === server.id} favorite={favorites.includes(server.id)} onSelect={() => chooseServer(server.id)} onEdit={() => openEdit(server)} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}
+              {!isCollapsed && groupServers.map((server) => <ServerRow key={server.id} server={server} selected={selectedId === server.id} favorite={favorites.includes(server.id)} onSelect={() => chooseServer(server.id)} onOpenMenu={openServerMenu} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}
             </div>;
           })}</section>
           <div className="demo-note">{t(isDesktop() ? '选择服务器后点击连接 SSH。' : '以下为示例配置；SSH 连接需要桌面版。')}</div>{(error || sshError) && <p className="connection-error" role="alert">{error || sshError}</p>}
@@ -231,14 +286,27 @@ function MainApp() {
         <div className="tabbar">
           <button className={`connection-tab home-tab ${activeView === 'home' ? 'active' : ''}`} onClick={() => setActiveView('home')}><House size={14} />{t('概览')}</button>
           {selectedId !== null && <button className={`connection-tab ${activeView === 'servers' && activeId === null ? 'active' : ''}`} onClick={() => { selectTab(null); setActiveView('servers'); }}>{t('服务器')}</button>}
-          <div className="terminal-tabs" role="tablist" aria-label={t('终端标签')}>{tabs.map((tab) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id}>
-            <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); setActiveView('servers'); }}><Terminal size={14} /><span>{tab.title}</span></button>
+          <div className="terminal-tabs" role="tablist" aria-label={t('终端标签')}>{tabs.map((tab, index) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id} onContextMenu={(event) => openTabMenu(event, tab.id)}>
+            <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); setActiveView('servers'); }}><Terminal size={14} /><span>{showTabNumbers && `${index + 1}: `}{tab.title}</span></button>
             <button title={t('只关闭此终端')} aria-label={`${t('关闭终端')} ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
           </div>)}</div>
           <button className="new-tab icon-button" title={t('新建终端 Ctrl+Shift+T')} aria-label={t('新建终端')} onClick={newTerminal}><Plus size={15} /></button>
         </div>
+        {tabMenu && <>
+          <button className="tab-context-backdrop" aria-label={t('关闭菜单')} onClick={() => setTabMenu(null)} />
+          <div className="tab-context-menu" role="menu" aria-label={t('终端标签菜单')} style={{ left: tabMenu.x, top: tabMenu.y }} onContextMenu={(event) => event.preventDefault()}>
+            <button role="menuitem" onClick={() => { setTabMenu(null); newTerminal(); }}>{t('新建选项卡')}</button>
+            <button role="menuitem" onClick={() => closeContextTabs(() => false)}>{t('关闭所有')}</button>
+            <button role="menuitem" onClick={() => closeContextTabs((index) => index === tabs.findIndex((tab) => tab.id === tabMenu.tabId))}>{t('关闭其他')}</button>
+            <button role="menuitem" onClick={() => closeContextTabs((index) => index <= tabs.findIndex((tab) => tab.id === tabMenu.tabId))}>{t('关闭右侧')}</button>
+            <div className="tab-context-separator" />
+            <button role="menuitem" onClick={renameContextTab}>{t('重命名')}</button>
+            <div className="tab-context-separator" />
+            <button role="menuitemcheckbox" aria-checked={showTabNumbers} onClick={() => setShowTabNumbers((show) => !show)}><span>{t('显示编号')}</span><span aria-hidden="true">{showTabNumbers ? '✓' : ''}</span></button>
+          </div>
+        </>}
 
-        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
+        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} rightPanel={rightPanel} onTogglePanel={togglePanel} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
           if (!activeSessionId) return;
           await openMonitorWindow(activeSessionId, activeServerName, t('服务器监控'));
           setRightPanel(null);
@@ -251,18 +319,38 @@ function MainApp() {
       </main>
 
     </div>
-    <HostKeyDialog />{showForm && <ServerDialog initial={editing ? { name: editing.name, host: editing.host, port: editing.port, username: editing.username, authType: editing.authType, groupId: editing.groupId, remark: editing.remark ?? '', privateKeyPath: editing.privateKeyPath, sftpLocalPath: editing.sftpLocalPath ?? '', sftpRemotePath: editing.sftpRemotePath ?? '' } : emptyForm} editing={Boolean(editing)} onClose={() => setShowForm(false)} onSave={save} onDelete={editing ? () => { remove(editing.id); setShowForm(false); } : undefined} />}
+    {serverMenu && <>
+      <button className="tab-context-backdrop" tabIndex={-1} aria-label={t('关闭菜单')} onMouseDown={(event) => event.preventDefault()} onClick={closeServerMenu} />
+      <div className="tab-context-menu server-action-menu" role="group" aria-label={t('服务器操作')} style={{ left: serverMenu.left, top: serverMenu.top }}
+        onBlur={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setServerMenu(null); }}
+        onKeyDown={(event) => { if (event.key === 'Escape') closeServerMenu(); }}>
+        <button type="button" autoFocus onClick={() => { closeServerMenu(); openEdit(serverMenu.server); }}>{t('编辑服务器')}</button>
+        <button type="button" onClick={() => { closeServerMenu(); openCopy(serverMenu.server); }}>{t('复制服务器')}</button>
+      </div>
+    </>}
+    <HostKeyDialog />
+    {serverForm && <ServerDialog initial={serverForm.initial} editing={Boolean(editingId)} onClose={closeServerForm} onSave={save} onDelete={editingId ? () => { void remove(editingId); closeServerForm(); } : undefined} />}
   </div>;
 }
 
 function NavItem({ active, collapsed, label, icon: Icon, onClick }: { active: boolean; collapsed: boolean; label: string; icon: typeof FolderTree; onClick: () => void }) { return <button className={`nav-item ${active ? 'active' : ''}`} title={collapsed ? label : undefined} onClick={onClick}><Icon size={16} />{!collapsed && <span>{label}</span>}</button>; }
 
-function ServerRow({ server, selected, favorite, onSelect, onEdit, onToggleFavorite, onDelete }: { server: Server; selected: boolean; favorite: boolean; onSelect: () => void; onEdit: () => void; onToggleFavorite: () => void; onDelete: () => void }) {
+function ServerRow({ server, selected, favorite, onSelect, onOpenMenu, onToggleFavorite, onDelete }: {
+  server: Server; selected: boolean; favorite: boolean; onSelect: () => void;
+  onOpenMenu: (server: Server, trigger: HTMLButtonElement) => void; onToggleFavorite: () => void; onDelete: () => void;
+}) {
   const { t } = useI18n();
   const sessions = useSshStore((s) => s.sessions);
   const connected = Object.values(sessions).some((s) => s.serverId === server.id && s.status === 'connected');
   const connecting = Object.values(sessions).some((s) => s.serverId === server.id && activeSession(s));
-  return <div className={`server-row ${selected ? 'selected' : ''}`}><button className="server-select" onClick={onSelect}><span className={`status-dot ${connected ? 'connected' : connecting ? 'connecting' : ''}`} /><span className="server-copy"><strong>{server.name}</strong><small>{server.username}@{server.host}</small></span></button><div className="server-actions"><button className={`row-action favorite-action ${favorite ? 'is-favorite' : ''}`} title={favorite ? t('取消收藏') : t('收藏服务器')} aria-label={favorite ? t('取消收藏') : t('收藏服务器')} onClick={onToggleFavorite}><Star size={13} fill={favorite ? 'currentColor' : 'none'} /></button><button className="row-action" title={t('编辑服务器')} aria-label={t('编辑服务器')} onClick={onEdit}><MoreHorizontal size={15} /></button><button className="row-action delete-action" title={t('删除服务器')} aria-label={t('删除服务器')} onClick={onDelete}><X size={14} /></button></div></div>;
+  return <div className={`server-row ${selected ? 'selected' : ''}`}>
+    <button className="server-select" onClick={onSelect}><span className={`status-dot ${connected ? 'connected' : connecting ? 'connecting' : ''}`} /><span className="server-copy"><strong>{server.name}</strong><small>{server.username}@{server.host}</small></span></button>
+    <div className="server-actions">
+      <button className={`row-action favorite-action ${favorite ? 'is-favorite' : ''}`} title={favorite ? t('取消收藏') : t('收藏服务器')} aria-label={favorite ? t('取消收藏') : t('收藏服务器')} onClick={onToggleFavorite}><Star size={13} fill={favorite ? 'currentColor' : 'none'} /></button>
+      <button className="row-action" title={t('服务器操作')} aria-label={t('服务器操作')} onClick={(event) => onOpenMenu(server, event.currentTarget)}><MoreHorizontal size={15} /></button>
+      <button className="row-action delete-action" title={t('删除服务器')} aria-label={t('删除服务器')} onClick={onDelete}><X size={14} /></button>
+    </div>
+  </div>;
 }
 
 function SettingsView({ theme, onThemeChange, language, onLanguageChange }: { theme: Theme; onThemeChange: (theme: Theme) => void; language: 'zh-CN' | 'en-US'; onLanguageChange: (language: 'zh-CN' | 'en-US') => void }) {

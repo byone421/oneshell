@@ -7,6 +7,7 @@ function desktop() { if (!isDesktop()) throw new Error('本地文件与上传需
 export const uploadGateway: UploadGateway = {
   resolve: (batchId, resolution) => invoke('upload_resolve', { batchId, resolution }),
   async localList(path) { desktop(); return invoke('local_list', { path }); },
+  async localCreate(parent, name, isDirectory) { desktop(); return invoke('local_create', { parent, name, isDirectory }); },
   async localReadText(path) { desktop(); return invoke('local_read_text', { path }); },
   async localWriteText(path, content, expected) { desktop(); return invoke('local_write_text', { path, content, expected }); },
   async localRename(path, name) { desktop(); return invoke('local_rename', { path, name }); },

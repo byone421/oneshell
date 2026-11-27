@@ -26,7 +26,7 @@ export function ServerDialog({ initial, editing, onClose, onSave, onDelete }: {
   return <div className="modal-backdrop"><form className="dialog" role="dialog" aria-modal="true" aria-labelledby="server-dialog-title" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
     <div className="dialog-heading"><h2 id="server-dialog-title">{t(editing ? '编辑服务器' : '添加服务器')}</h2><button disabled={saving} type="button" className="icon-button" aria-label={t('关闭弹窗')} onClick={onClose}><X size={16} /></button></div>
     <div className="form-grid">
-      <label>{t('服务器名称')}<input value={values.name} onChange={(e) => set('name', e.target.value)} required /></label>
+      <label>{t('服务器名称')}<input autoFocus value={values.name} onChange={(e) => set('name', e.target.value)} required /></label>
       <label>{t('主机地址')}<input value={values.host} onChange={(e) => set('host', e.target.value)} placeholder="server.example.com" required /></label>
       <label>{t('SSH 端口')}<input type="number" min="1" max="65535" value={values.port} onChange={(e) => set('port', Number(e.target.value))} required /></label>
       <label>{t('用户名')}<input value={values.username} onChange={(e) => set('username', e.target.value)} required /></label>
@@ -34,11 +34,11 @@ export function ServerDialog({ initial, editing, onClose, onSave, onDelete }: {
       <label>{t('认证方式')}<select value={values.authType} onChange={(e) => set('authType', e.target.value as ServerFormValues['authType'])}><option value="password">{t('密码')}</option><option value="privateKey">{t('SSH 私钥')}</option></select></label>
       {values.authType === 'password' ? <>
         <label>{t('密码')}<input type="password" autoComplete="new-password" disabled={!isDesktop() || values.deletePassword} value={values.password ?? ''} onChange={(e) => set('password', e.target.value)} placeholder={t(editing ? '留空保留已保存密码' : '保存至系统凭据库')} /></label>
-        <label className="checkbox-field"><input type="checkbox" checked={values.deletePassword ?? false} onChange={(e) => set('deletePassword', e.target.checked)} />{t('删除已保存的密码')}</label>
+        {editing && <label className="checkbox-field"><input type="checkbox" checked={values.deletePassword ?? false} onChange={(e) => set('deletePassword', e.target.checked)} />{t('删除已保存的密码')}</label>}
       </> : <>
         <label>{t('本地私钥绝对路径')}<input value={values.privateKeyPath ?? ''} onChange={(e) => set('privateKeyPath', e.target.value)} placeholder="C:\Users\you\.ssh\id_ed25519" required /></label>
         <label>{t('私钥口令（可选）')}<input type="password" autoComplete="new-password" disabled={!isDesktop() || values.deletePassphrase} value={values.passphrase ?? ''} onChange={(e) => set('passphrase', e.target.value)} placeholder={t(editing ? '留空保留已保存口令' : '未加密私钥可留空')} /></label>
-        <label className="checkbox-field"><input type="checkbox" checked={values.deletePassphrase ?? false} onChange={(e) => set('deletePassphrase', e.target.checked)} />{t('删除已保存的私钥口令')}</label>
+        {editing && <label className="checkbox-field"><input type="checkbox" checked={values.deletePassphrase ?? false} onChange={(e) => set('deletePassphrase', e.target.checked)} />{t('删除已保存的私钥口令')}</label>}
       </>}
     </div>
     {creatingGroup && <div className="server-group-editor"><GroupEditor onSave={async (input) => { const group = await addGroup(input); set('groupId', group.id); setCreatingGroup(false); }} onCancel={() => setCreatingGroup(false)} /><p className="form-note">{t('新建分组会立即保存，可在设置中管理。')}</p></div>}

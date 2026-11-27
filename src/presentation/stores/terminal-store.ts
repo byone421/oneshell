@@ -7,6 +7,7 @@ interface TerminalState {
   open: (sessionId: string, serverId: string, title: string) => void;
   focusSession: (sessionId: string, serverId: string, title: string) => void;
   select: (id: string | null) => void;
+  rename: (id: string, title: string) => void;
   remove: (id: string) => void;
   next: () => void;
 }
@@ -23,6 +24,7 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
     else open(sessionId, serverId, title);
   },
   select: (activeId) => set({ activeId }),
+  rename: (id, title) => set((s) => ({ tabs: s.tabs.map((tab) => tab.id === id ? { ...tab, title } : tab) })),
   remove: (id) => set((s) => {
     const index = s.tabs.findIndex((tab) => tab.id === id);
     const tabs = s.tabs.filter((tab) => tab.id !== id);

@@ -13,6 +13,15 @@ pub async fn local_list(
     app.local.list(path.as_deref()).await
 }
 #[tauri::command]
+pub async fn local_create(
+    app: State<'_, Arc<UploadApplication>>,
+    parent: String,
+    name: String,
+    is_directory: bool,
+) -> Result<()> {
+    app.local_create(&parent, &name, is_directory).await
+}
+#[tauri::command]
 pub async fn local_rename(
     app: State<'_, Arc<UploadApplication>>,
     path: String,

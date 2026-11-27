@@ -31,6 +31,7 @@ russh-sftp = "=2.1.1"
 rfd = "0.16"
 sha2 = "0.10"
 tauri-plugin-opener = "2"
+renamore = "0.3.2"
 
 [dev-dependencies]
 rand = "0.10"

@@ -145,8 +145,9 @@ export async function openQuickCommandsWindow(mode: 'manage' | 'use', serverId?:
 }
 
 let openingQuickCommandEditor: Promise<void> | undefined;
-export function openQuickCommandEditorWindow(): Promise<void> {
+export function openQuickCommandEditorWindow(commandId?: string): Promise<void> {
   if (!isDesktop()) return Promise.reject(new Error('快捷指令窗口需要桌面版。'));
+  localStorage.setItem('oneshell-quick-command-editor-request', JSON.stringify({ id: commandId ?? '', requestId: crypto.randomUUID() }));
   if (openingQuickCommandEditor) return openingQuickCommandEditor;
   openingQuickCommandEditor = (async () => {
     const existing = await WebviewWindow.getByLabel('quick-command-add');

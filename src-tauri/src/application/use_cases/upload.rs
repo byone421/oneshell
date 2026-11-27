@@ -176,6 +176,9 @@ impl UploadApplication {
             stopped: AtomicBool::new(false),
         }
     }
+    pub async fn local_create(&self, parent: &str, name: &str, is_directory: bool) -> Result<()> {
+        self.local.create(parent, name, is_directory).await
+    }
     pub async fn local_rename(&self, path: &str, name: &str) -> Result<()> {
         self.local.rename(path, name).await
     }

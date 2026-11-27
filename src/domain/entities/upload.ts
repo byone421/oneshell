@@ -18,6 +18,7 @@ export interface UploadRequest { sessionId: string; remoteDirectory: string; loc
 export interface UploadGateway {
   resolve(batchId: string, resolution: UploadResolution): Promise<void>;
   localList(path: string | null): Promise<LocalListing>;
+  localCreate(parent: string, name: string, isDirectory: boolean): Promise<void>;
   localReadText(path: string): Promise<string>;
   localWriteText(path: string, content: string, expected: string): Promise<void>;
   localRename(path: string, name: string): Promise<void>;
