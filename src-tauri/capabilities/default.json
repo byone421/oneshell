@@ -2,6 +2,6 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for OneShell",
-  "windows": ["main", "sftp-*"],
-  "permissions": ["core:default", "core:webview:allow-create-webview-window", "core:window:allow-show", "core:window:allow-set-focus", "core:window:allow-destroy", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen", "core:window:allow-minimize", "core:window:allow-toggle-maximize", "core:window:allow-close", "core:window:allow-start-dragging"]
+  "windows": ["main", "sftp-*", "services-*", "monitor-*", "quick-commands", "quick-command-add"],
+  "permissions": ["core:default", "core:webview:allow-create-webview-window", "core:window:allow-show", "core:window:allow-set-focus", "core:window:allow-destroy", "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen", "core:window:allow-minimize", "core:window:allow-toggle-maximize", "core:window:allow-close", "core:window:allow-start-dragging", "core:window:allow-set-always-on-top"]
 }

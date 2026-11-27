@@ -101,6 +101,11 @@ pub fn run() {
                     sessions.clone(),
                 )),
             });
+            app.manage(application::use_cases::services::ServicesApplication {
+                services: Arc::new(infrastructure::services::SshServiceManager::new(
+                    sessions.clone(),
+                )),
+            });
             app.manage(MonitorApplication {
                 monitors: Arc::new(infrastructure::monitor::MonitorManager::new(sessions)),
             });
@@ -137,6 +142,8 @@ pub fn run() {
             interfaces::commands::server_groups::group_reorder,
             interfaces::commands::monitor::monitor_start,
             interfaces::commands::monitor::monitor_stop,
+            interfaces::commands::services::services_list,
+            interfaces::commands::services::services_act,
             interfaces::commands::ssh::server_list,
             interfaces::commands::ssh::connection_history_list,
             interfaces::commands::ssh::connection_history_clear,
@@ -165,6 +172,7 @@ pub fn run() {
             interfaces::commands::sftp::sftp_edit_external_reload,
             interfaces::commands::sftp::sftp_edit_external_discard,
             interfaces::commands::sftp::sftp_mkdir,
+            interfaces::commands::sftp::sftp_create_file,
             interfaces::commands::sftp::sftp_change_permissions,
             interfaces::commands::sftp::sftp_remove,
             interfaces::commands::sftp::sftp_rename,

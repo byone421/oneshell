@@ -57,6 +57,7 @@ export function createSftpUseCases(gateway: SftpGateway) {
     externalEditDiscard: (editId: string) => gateway.externalEditDiscard(editId),
     changePermissions: (browserId: string, path: string, permissions: number, recursive: boolean) => gateway.changePermissions(browserId, path, permissions, recursive),
     mkdir: (browserId: string, parent: string, name: string) => gateway.mkdir(browserId, childPath(parent, name)),
+    createFile: (browserId: string, parent: string, name: string) => gateway.createFile(browserId, childPath(parent, name)),
     async remove(browserId: string, paths: string[]) { for (const path of paths) await gateway.remove(browserId, path); },
     rename: (browserId: string, path: string, name: string) => gateway.rename(browserId, path, childPath(parentPath(path), name)),
     pickFile: (direction: Parameters<SftpGateway['pickFile']>[0], name: string) => gateway.pickFile(direction, name),

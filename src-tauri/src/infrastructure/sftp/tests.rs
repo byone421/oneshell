@@ -631,6 +631,15 @@ async fn directory_crud_streaming_roundtrip_and_terminal_are_independent() {
         .mkdir("browser", "/新建 目录")
         .await
         .unwrap();
+    fixture
+        .manager
+        .create_file("browser", "/新建 文件.txt")
+        .await
+        .unwrap();
+    assert_eq!(
+        std::fs::read(fixture.state.root.join("新建 文件.txt")).unwrap(),
+        b""
+    );
     assert_eq!(
         fixture
             .manager

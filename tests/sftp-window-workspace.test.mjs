@@ -85,6 +85,32 @@ test('SFTP startup stays hidden until the rendered workspace is ready, including
   }
 });
 
+test('service manager opens as a hidden native window and reuses it after detaching', async () => {
+  const api = await transport();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => 'dark' };
+  try {
+    await Promise.all([
+      api.openServicesWindow('ssh-services', 'API 网关'),
+      api.openServicesWindow('ssh-services', 'API 网关')
+    ]);
+    const view = globalThis.createdSftpWindow;
+    assert.equal(view.label, 'services-ssh-services');
+    assert.equal(view.options.url, 'index.html?servicesSession=ssh-services');
+    assert.equal(view.options.visible, false);
+    assert.equal(view.options.theme, 'dark');
+    await api.openServicesWindow('ssh-services', 'API 网关');
+    assert.deepEqual(view.calls, [], 'a second detach must leave the initializing window hidden');
+    view.visible = true;
+    await api.openServicesWindow('ssh-services', 'API 网关');
+    assert.deepEqual(view.calls, ['focus']);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+    delete globalThis.createdSftpWindow;
+  }
+});
+
 test('window exchange reports snapshot restore errors without acknowledging success', async () => {
   const api = await transport();
   const stop = await api.hostSftpWorkspaces(() => '{}', () => { throw new Error('invalid snapshot'); });

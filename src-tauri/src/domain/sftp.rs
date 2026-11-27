@@ -191,6 +191,7 @@ pub trait SftpFiles: Send + Sync {
         overwrite: bool,
     ) -> Result<String>;
     async fn mkdir(&self, browser: &str, path: &str) -> Result<()>;
+    async fn create_file(&self, browser: &str, path: &str) -> Result<()>;
     async fn change_permissions(
         &self,
         browser: &str,

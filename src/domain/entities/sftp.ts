@@ -34,6 +34,7 @@ export interface SftpGateway {
   externalEditDiscard(editId: string): Promise<void>;
   changePermissions(browserId: string, path: string, permissions: number, recursive: boolean): Promise<void>;
   mkdir(browserId: string, path: string): Promise<void>;
+  createFile(browserId: string, path: string): Promise<void>;
   remove(browserId: string, path: string): Promise<void>;
   rename(browserId: string, from: string, to: string): Promise<void>;
   pickFile(direction: Direction, suggestedName: string): Promise<string[]>;

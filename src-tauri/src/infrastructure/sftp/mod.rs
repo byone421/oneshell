@@ -1021,6 +1021,28 @@ impl SftpFiles for SftpManager {
             })
             .await
     }
+    async fn create_file(&self, id: &str, path: &str) -> Result<()> {
+        let remote = self.browser(id).await?;
+        remote
+            .call(async {
+                let handle = remote
+                    .client
+                    .open(
+                        path,
+                        OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE,
+                        FileAttributes::empty(),
+                    )
+                    .await
+                    .map_err(sftp_error)?
+                    .handle;
+                if let Err(error) = remote.client.close(handle).await {
+                    let _ = remote.client.remove(path).await;
+                    return Err(sftp_error(error));
+                }
+                Ok(())
+            })
+            .await
+    }
     async fn change_permissions(
         &self,
         id: &str,

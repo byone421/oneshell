@@ -13,6 +13,9 @@ import { errorMessage } from '@/infrastructure/api/ssh-api';
 import { useSshStore } from '@/presentation/stores/ssh-store';
 import { useTerminalStore } from '@/presentation/stores/terminal-store';
 import { useI18n } from '@/presentation/i18n';
+import { type QuickCommand } from '@/presentation/stores/quick-command-store';
+import { windowApi } from '@/infrastructure/api/window-api';
+import { renderQuickCommand } from '@/application/use-cases/quick-commands';
 
 const useCases = createTerminalUseCases(terminalGateway);
 export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolean }) {
@@ -25,12 +28,29 @@ export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolea
   const [query, setQuery] = useState('');
   const [command, setCommand] = useState('');
   const [commandExpanded, setCommandExpanded] = useState(false);
+  const [pathCommand, setPathCommand] = useState<QuickCommand | null>(null);
+  const [argumentPath, setArgumentPath] = useState('');
+  const commandInput = useRef<HTMLTextAreaElement>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; selection: string } | null>(null);
   const [canSend, setCanSend] = useState(false);
   const [generation, setGeneration] = useState(0);
   const activeRef = useRef(active);
   activeRef.current = active;
   const sessionStatus = useSshStore((s) => s.sessions[tab.sessionId]?.status);
+
+  useEffect(() => {
+    const selectCommand = (event: StorageEvent) => {
+      if (!active || event.key !== 'oneshell-quick-command-selected' || !event.newValue) return;
+      try {
+        const selected = (JSON.parse(event.newValue) as { item: QuickCommand }).item;
+        if (selected.serverId && selected.serverId !== tab.serverId) return;
+        if (selected.promptForPath) { setArgumentPath(''); setPathCommand(selected); }
+        else { setCommand(selected.command); commandInput.current?.focus(); }
+      } catch { return; }
+    };
+    window.addEventListener('storage', selectCommand);
+    return () => window.removeEventListener('storage', selectCommand);
+  }, [active, tab.serverId]);
 
   useEffect(() => {
     if (sessionStatus === 'disconnected') useTerminalStore.getState().remove(tab.id);
@@ -157,6 +177,16 @@ export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolea
         <button role="menuitem" disabled={!contextMenu.selection || !canSend} onClick={pasteSelection}>{t('粘贴已选中')}</button>
       </div>
     </div>}
+    {pathCommand && <form className="terminal-command" aria-label={t('填写参数路径')} onSubmit={(event) => {
+      event.preventDefault();
+      if (!active || !canSend || !argumentPath.trim()) return;
+      setCommand(renderQuickCommand(pathCommand.path ?? '', pathCommand.args ?? '', argumentPath));
+      setPathCommand(null); commandInput.current?.focus();
+    }}>
+      <input className="terminal-argument-path" autoFocus aria-label={t('参数路径')} placeholder={t('参数路径')} value={argumentPath} onChange={(event) => setArgumentPath(event.target.value)} />
+      <button className="secondary-button" type="button" onClick={() => setPathCommand(null)}>{t('取消')}</button>
+      <button type="submit" disabled={!canSend || !argumentPath.trim()}>{t('填入命令')}</button>
+    </form>}
     <form className={`terminal-command${commandExpanded ? ' expanded' : ''}`} aria-label={t('发送终端命令')} onSubmit={(event) => {
       event.preventDefault();
       if (active && canSend && command.trim() && runtime.current?.sendCommand(command)) {
@@ -166,7 +196,8 @@ export function TerminalView({ tab, active }: { tab: TerminalTab; active: boolea
       <button className="terminal-command-expand" type="button" aria-label={t(commandExpanded ? '收起命令编辑框' : '展开命令编辑框')} aria-expanded={commandExpanded} title={t(commandExpanded ? '收起' : '展开')} onClick={() => setCommandExpanded((expanded) => !expanded)}>
         {commandExpanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
       </button>
-      <textarea aria-label={t('终端命令')} placeholder={t(commandExpanded ? '输入多行命令，Ctrl+Enter 发送' : '输入命令，按 Enter 发送到当前终端')} value={command} disabled={!canSend} autoComplete="off" spellCheck={false} rows={commandExpanded ? 5 : 1}
+      <button className="terminal-quick-command" type="button" aria-label={t('快捷指令')} onClick={() => void windowApi.openQuickCommands('use', tab.serverId)}>{t('快捷指令')}</button>
+      <textarea ref={commandInput} aria-label={t('终端命令')} placeholder={t(commandExpanded ? '输入多行命令，Ctrl+Enter 发送' : '输入命令，按 Enter 发送到当前终端')} value={command} disabled={!canSend} autoComplete="off" spellCheck={false} rows={commandExpanded ? 5 : 1}
         onChange={(event) => setCommand(event.target.value)} onKeyDown={(event) => {
           if (event.key !== 'Enter') return;
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) { event.preventDefault(); return; }

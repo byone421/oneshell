@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type Ref } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, File, Folder, FolderPlus, Info, KeyRound, Link, Pencil, RefreshCw, Trash2, Upload, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, File, FilePlus, Folder, FolderPlus, Info, KeyRound, Link, Pencil, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import type { EditableFile, ExternalEditInfo, RemoteFile, TransferRequest } from '@/domain/entities/sftp';
 import type { Server } from '@/domain/entities/server';
 import { downloadRequests, parentPath } from '@/application/use-cases/sftp';
@@ -21,7 +21,7 @@ import { snapshotSftpWorkspace } from '@/presentation/stores/sftp-directory-work
 import { useRemoteDirectoryStore } from '@/presentation/stores/remote-directory-store';
 import { useI18n } from '@/presentation/i18n';
 
-type Dialog = { kind: 'mkdir' | 'rename' | 'delete'; files: RemoteFile[] } | { kind: 'upload'; localPaths: string[]; target: string } | { kind: 'download'; requests: TransferRequest[] };
+type Dialog = { kind: 'mkdir' | 'create-file' | 'rename' | 'delete'; files: RemoteFile[] } | { kind: 'upload'; localPaths: string[]; target: string } | { kind: 'download'; requests: TransferRequest[] };
 type InlineEditor = { file: RemoteFile; original: string; draft: string; fingerprint: string; lineEnding: '\n' | '\r\n'; conflict: boolean };
 type ExternalEditor = { file: RemoteFile; edit: ExternalEditInfo; conflict: boolean };
 type PermissionDialog = { file: RemoteFile; mode: string; recursive: boolean };
@@ -295,7 +295,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
     catch (e) { report(e); }
     finally { setBusy(false); }
   };
-  const action = (kind: 'mkdir' | 'rename' | 'delete', items = chosen) => {
+  const action = (kind: 'mkdir' | 'create-file' | 'rename' | 'delete', items = chosen) => {
     setMenu(null); setName(kind === 'rename' ? items[0]?.name ?? '' : ''); setDialog({ kind, files: items });
   };
   const submit = async () => {
@@ -303,6 +303,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
     setBusy(true); setError(null);
     try {
       if (dialog.kind === 'mkdir') await sftp.mkdir(browserId, path, name);
+      else if (dialog.kind === 'create-file') await sftp.createFile(browserId, path, name);
       else if (dialog.kind === 'rename') await sftp.rename(browserId, dialog.files[0].path, name);
       else if (dialog.kind === 'delete') await sftp.remove(browserId, dialog.files.map((f) => f.path));
       else if (dialog.kind === 'upload' && sessionId) {
@@ -393,6 +394,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
         <button type="button" className="icon-button" title={t('刷新')} aria-label={t('刷新')} disabled={!browserId || busy || loading} onClick={() => void navigate(path)}><RefreshCw size={14} className={loading ? 'sftp-spinning' : ''} /></button>
       </form>
       <div className="sftp-toolbar">
+        <button className="icon-button" title={t('新建文件')} aria-label={t('新建文件')} disabled={!browserId || busy || loading} onClick={() => action('create-file')}><FilePlus size={15} /></button>
         <button className="icon-button" title={t('新建目录')} aria-label={t('新建目录')} disabled={!browserId || busy || loading} onClick={() => action('mkdir')}><FolderPlus size={15} /></button>
         <span className="toolbar-spacer" /><small>{files.length} {t('项')}</small>
         <button className="icon-button" title={t('下载选中项到本地目录')} aria-label={t('下载选中文件')} disabled={!chosen.length || chosen.some((file) => !['file', 'directory'].includes(file.fileType)) || !localPath || localLoading || busy || loading || !browserId} onClick={() => download(chosen)}><Download size={15} /></button>
@@ -495,8 +497,8 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
         if ((e.shiftKey && document.activeElement === controls[0]) || (!e.shiftKey && document.activeElement === controls.at(-1))) { e.preventDefault(); next?.focus(); }
       }
     }}>
-      <h2 id="sftp-dialog-title">{t({ mkdir: '新建目录', rename: '重命名', delete: '确认删除', upload: '确认上传', download: '确认下载' }[dialog.kind])}</h2>
-      {dialog.kind === 'mkdir' || dialog.kind === 'rename' ? <label>{t('名称')}<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label> : dialog.kind === 'delete' ? <><p>{t('将删除 {count} 项，目录中的所有内容也会一并删除。操作无法撤销；符号链接仅删除链接本身。', { count: dialog.files.length })}</p><ul>{dialog.files.map((f) => <li key={f.path}>{f.path}</li>)}</ul></> : <><p>{t('同名文件会在传输时显示源文件和目标文件信息，供你选择处理方式。')}</p>{dialog.kind === 'upload' ? <><p>{t('上传 {count} 项到：', { count: dialog.localPaths.length })}{dialog.target}</p><ul>{dialog.localPaths.map((path) => <li key={path}>{path}</li>)}</ul></> : dialog.kind === 'download' && <><p>{t('下载到本地侧目录：')}</p><ul>{dialog.requests.map((request) => <li key={request.localPath}>{request.localPath}</li>)}</ul></>}</>}
+      <h2 id="sftp-dialog-title">{t({ mkdir: '新建目录', 'create-file': '新建文件', rename: '重命名', delete: '确认删除', upload: '确认上传', download: '确认下载' }[dialog.kind])}</h2>
+      {dialog.kind === 'mkdir' || dialog.kind === 'create-file' || dialog.kind === 'rename' ? <label>{t('名称')}<input autoFocus required value={name} onChange={(e) => setName(e.target.value)} /></label> : dialog.kind === 'delete' ? <><p>{t('将删除 {count} 项，目录中的所有内容也会一并删除。操作无法撤销；符号链接仅删除链接本身。', { count: dialog.files.length })}</p><ul>{dialog.files.map((f) => <li key={f.path}>{f.path}</li>)}</ul></> : <><p>{t('同名文件会在传输时显示源文件和目标文件信息，供你选择处理方式。')}</p>{dialog.kind === 'upload' ? <><p>{t('上传 {count} 项到：', { count: dialog.localPaths.length })}{dialog.target}</p><ul>{dialog.localPaths.map((path) => <li key={path}>{path}</li>)}</ul></> : dialog.kind === 'download' && <><p>{t('下载到本地侧目录：')}</p><ul>{dialog.requests.map((request) => <li key={request.localPath}>{request.localPath}</li>)}</ul></>}</>}
       {error && <p className="sftp-error" role="alert">{t(error)}</p>}
       <div className="dialog-footer"><span className="dialog-spacer" /><button type="button" className="secondary-button" disabled={busy} onClick={() => setDialog(null)}>{t('取消')}</button><button className="primary-button" disabled={busy}>{t(busy ? '处理中…' : dialog.kind === 'delete' ? '删除' : dialog.kind === 'upload' ? '开始上传' : dialog.kind === 'download' ? '开始下载' : '确定')}</button></div>
     </form></div>, document.querySelector('.app-shell') ?? document.body)}

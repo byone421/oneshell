@@ -13,6 +13,8 @@ pub enum SshError {
     SessionClosed,
     #[error("终端通道已关闭或请求被拒绝")]
     TerminalError,
+    #[error("{0}")]
+    ServiceError(String),
     #[error("监控采集失败，请检查 Linux 系统接口、命令权限和 SSH 连接")]
     MonitorError,
     #[error("当前仅支持 Linux 远程服务器监控")]
@@ -71,6 +73,7 @@ impl From<SshError> for PublicError {
             SshError::ServerNotFound => "serverNotFound",
             SshError::SessionClosed => "sessionClosed",
             SshError::TerminalError => "terminalError",
+            SshError::ServiceError(_) => "serviceError",
             SshError::MonitorError => "monitorError",
             SshError::MonitorUnsupported => "monitorUnsupported",
             SshError::SftpError => "sftpError",
@@ -99,6 +102,7 @@ impl From<SshError> for PublicError {
             SshError::AuthenticationFailed | SshError::InvalidPrivateKey => "AuthenticationFailed",
             SshError::HostKeyMismatch => "HostKeyMismatch",
             SshError::SessionClosed | SshError::TerminalError => "SessionClosed",
+            SshError::ServiceError(_) => "ServiceError",
             SshError::MonitorError | SshError::MonitorUnsupported => "MonitorError",
             SshError::TransferError | SshError::TransferCancelled => "TransferError",
             SshError::SftpError

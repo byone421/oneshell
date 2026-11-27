@@ -4,5 +4,6 @@ pub mod editors;
 pub mod local_files;
 pub mod logging;
 pub mod monitor;
+pub mod services;
 pub mod sftp;
 pub mod ssh;

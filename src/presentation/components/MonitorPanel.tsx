@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Pause, Play, X } from 'lucide-react';
+import { Activity, ExternalLink, Pause, Play, X } from 'lucide-react';
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { ServerMetrics } from '@/domain/entities/monitor';
 import { appendMetrics, createMonitorUseCases } from '@/application/use-cases/monitor';
@@ -21,7 +21,7 @@ function uptime(seconds: number, language: string) {
 }
 const time = (value: number) => new Date(value).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-export function MonitorPanel({ sessionId, serverName, onClose }: { sessionId: string | null; serverName?: string; onClose: () => void }) {
+export function MonitorPanel({ sessionId, serverName, onClose, onDetach }: { sessionId: string | null; serverName?: string; onClose: () => void; onDetach?: () => Promise<void> }) {
   const { t, language } = useI18n();
   const connected = useSshStore((s) => sessionId !== null && s.sessions[sessionId]?.status === 'connected');
   const [history, setHistory] = useState<ServerMetrics[]>([]);
@@ -29,6 +29,12 @@ export function MonitorPanel({ sessionId, serverName, onClose }: { sessionId: st
   const [error, setError] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [detachError, setDetachError] = useState<string | null>(null);
+  const detach = async () => {
+    if (!onDetach) return;
+    setDetachError(null);
+    try { await onDetach(); } catch (reason) { setDetachError(errorMessage(reason)); }
+  };
   useEffect(() => {
     if (!sessionId || !connected) { setHistory([]); setStatus('未连接'); setError(null); return; }
     if (paused) { setStatus('已停止'); return; }
@@ -44,10 +50,11 @@ export function MonitorPanel({ sessionId, serverName, onClose }: { sessionId: st
   const metrics = connected ? history.at(-1) : undefined;
   const stale = paused || status === '已停止';
   const chart = history.map((point) => ({ time: point.collectedAt, cpu: point.cpu.usagePercent, memory: point.memory.usagePercent }));
-  return <aside className="monitor-panel" aria-label={t('服务器监控')}>
-    <div className="panel-heading"><span className="panel-title" title={serverName}><Activity size={14} /><span>{t('监控')}{serverName ? ` · ${serverName}` : ''}</span></span><div className="monitor-actions">{connected && <button className="icon-button" title={t(paused || status === '已停止' ? '开始监控' : '停止监控')} aria-label={t(paused || status === '已停止' ? '开始监控' : '停止监控')} onClick={() => { if (paused || status === '已停止') { setPaused(false); setAttempt((n) => n + 1); } else setPaused(true); }}>{paused || status === '已停止' ? <Play size={14} /> : <Pause size={14} />}</button>}<button className="icon-button" aria-label={t('关闭监控面板')} title={t('关闭监控面板')} onClick={onClose}><X size={15} /></button></div></div>
+  return <aside className={`monitor-panel${onDetach ? '' : ' is-standalone'}`} aria-label={t('服务器监控')}>
+    <div className="panel-heading"><span className="panel-title" title={serverName}><Activity size={14} /><span>{t('监控')}{serverName ? ` · ${serverName}` : ''}</span></span><div className="monitor-actions">{connected && <button className="icon-button" title={t(paused || status === '已停止' ? '开始监控' : '停止监控')} aria-label={t(paused || status === '已停止' ? '开始监控' : '停止监控')} onClick={() => { if (paused || status === '已停止') { setPaused(false); setAttempt((n) => n + 1); } else setPaused(true); }}>{paused || status === '已停止' ? <Play size={14} /> : <Pause size={14} />}</button>}{onDetach && <button className="icon-button" aria-label={t('在新窗口打开监控')} title={t('在新窗口打开监控')} disabled={!sessionId} onClick={() => void detach()}><ExternalLink size={15} /></button>}<button className="icon-button" aria-label={t(onDetach ? '关闭监控面板' : '关闭窗口')} title={t(onDetach ? '关闭监控面板' : '关闭窗口')} onClick={onClose}><X size={15} /></button></div></div>
     <div className="monitor-content">
       <div className="monitor-server"><strong>{serverName ?? t('未选择终端')}</strong><span>{connected ? `${t(status)} · ${t(stale ? '保留最后采样' : '每 4 秒')} · ${t('最近 5 分钟')}` : t('未连接')}</span>{sessionId && <small title={sessionId}>SSH {sessionId.slice(0, 8)}</small>}</div>
+      {detachError && <p className="connection-error" role="alert">{t(detachError)}</p>}
       {error && <p className="connection-error" role="alert">{error}</p>}
       {!metrics ? <div className="monitor-empty"><Activity size={24} /><p>{t(!connected ? '连接 Linux 服务器并选择终端后查看指标。' : paused ? '监控已停止。' : error ? '采集未完成，可点击开始监控重试。' : '正在等待远程服务器的首次采样…')}</p><span>{t('尚无真实监控数据')}</span></div> : <>
         <div className="monitor-system"><strong>{metrics.hostname}</strong><span>{metrics.operatingSystem}</span><span>{t('运行')} {uptime(metrics.uptime, language)} · {time(metrics.collectedAt)} {t('更新')}</span></div>

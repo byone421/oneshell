@@ -97,6 +97,14 @@ pub async fn sftp_mkdir(
     app.mkdir(&browser_id, &path).await
 }
 #[tauri::command]
+pub async fn sftp_create_file(
+    app: State<'_, SftpApplication>,
+    browser_id: String,
+    path: String,
+) -> Result<()> {
+    app.create_file(&browser_id, &path).await
+}
+#[tauri::command]
 pub async fn sftp_change_permissions(
     app: State<'_, SftpApplication>,
     browser_id: String,

@@ -241,6 +241,9 @@ impl SftpApplication {
     pub async fn mkdir(&self, browser: &str, path: &str) -> Result<()> {
         self.files.mkdir(browser, remote_path(path)?).await
     }
+    pub async fn create_file(&self, browser: &str, path: &str) -> Result<()> {
+        self.files.create_file(browser, remote_path(path)?).await
+    }
     pub async fn change_permissions(
         &self,
         browser: &str,

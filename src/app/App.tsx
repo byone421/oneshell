@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Monitor, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
+import { Activity, ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Monitor, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import type { ServerFormValues } from '@/application/dto/server-form';
 import { useServerStore } from '@/presentation/stores/server-store';
@@ -11,6 +11,7 @@ import { WindowControls } from '@/presentation/components/WindowControls';
 import { ExitConfirmation } from '@/presentation/components/ExitConfirmation';
 import { SftpWorkspace } from '@/presentation/components/SftpWorkspace';
 import { MonitorPanel } from '@/presentation/components/MonitorPanel';
+import { ServicePanel } from '@/presentation/components/ServicePanel';
 import { useTransferStore } from '@/presentation/stores/transfer-store';
 import { useUploadStore } from '@/presentation/stores/upload-store';
 import { useTerminalStore } from '@/presentation/stores/terminal-store';
@@ -21,8 +22,10 @@ import { GroupSettings } from '@/presentation/components/GroupSettings';
 import { useI18n } from '@/presentation/i18n';
 import { activeSession, useSshStore } from '@/presentation/stores/ssh-store';
 import { isDesktop, errorMessage } from '@/infrastructure/api/ssh-api';
-import { hostSftpWorkspaces, openSftpWindow, windowApi } from '@/infrastructure/api/window-api';
+import { hostSftpWorkspaces, openSftpWindow, openServicesWindow, openMonitorWindow, windowApi } from '@/infrastructure/api/window-api';
 import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-settings-store';
+import { QuickCommandSettings } from '@/presentation/components/QuickCommandSettings';
+import { QuickCommandEditorWindow } from '@/presentation/components/QuickCommandEditorWindow';
 import { listen } from '@tauri-apps/api/event';
 import { snapshotSftpWorkspace, restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import appIcon from '@/assets/app-icon.png';
@@ -32,13 +35,13 @@ type Theme = 'light' | 'dark';
 
 const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: '', authType: 'password', groupId: null, remark: '' };
 
-function App() {
+function MainApp() {
   const { t, language, setLanguage } = useI18n();
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Server | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const [rightPanel, setRightPanel] = useState<'sftp' | 'monitor' | null>(null);
+  const [rightPanel, setRightPanel] = useState<'sftp' | 'monitor' | 'services' | null>(null);
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
@@ -108,7 +111,7 @@ function App() {
   const activeSessionId = activeTab?.sessionId ?? null;
   const activeServerName = servers.find((server) => server.id === activeTab?.serverId)?.name ?? activeTab?.title;
   const connected = useSshStore((s) => activeSessionId !== null && s.sessions[activeSessionId]?.status === 'connected');
-  const togglePanel = (panel: 'sftp' | 'monitor') => {
+  const togglePanel = (panel: 'sftp' | 'monitor' | 'services') => {
     if (!connected) return;
     setActiveView('servers');
     if (panel === 'sftp' && useSftpSettings.getState().position === 'window' && activeSessionId) {
@@ -175,6 +178,11 @@ function App() {
     <header className="topbar" data-tauri-drag-region>
       <div className="brand"><img className="brand-mark" src={appIcon} alt="" width={21} height={21} /><span>OneShell</span></div>
       <div className="topbar-spacer" />
+      <div className="topbar-tools">
+        <button className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={connected ? t('远程文件管理（SFTP）') : t('请先连接服务器')} aria-label={t('文件')} aria-pressed={rightPanel === 'sftp'} disabled={!connected} onClick={() => togglePanel('sftp')}><FolderTree size={14} /><span>{t('文件')}</span></button>
+        <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={connected ? t('服务器监控') : t('请先连接服务器')} aria-label={t('监控')} aria-pressed={rightPanel === 'monitor'} disabled={!connected} onClick={() => togglePanel('monitor')}><Monitor size={14} /><span>{t('监控')}</span></button>
+        <button className={`tool-toggle ${rightPanel === 'services' ? 'active' : ''}`} title={connected ? t('systemctl 服务管理') : t('请先连接服务器')} aria-label={t('服务')} aria-pressed={rightPanel === 'services'} disabled={!connected} onClick={() => togglePanel('services')}><Activity size={14} /><span>{t('服务')}</span></button>
+      </div>
       <button className="icon-button theme-toggle" title={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} aria-label={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
       <button className="icon-button top-settings" title={t('设置')} aria-label={t('设置')} onClick={() => setActiveView('settings')}><Settings size={16} /></button>
       <WindowControls onError={reportWindowError} />
@@ -228,13 +236,18 @@ function App() {
             <button title={t('只关闭此终端')} aria-label={`${t('关闭终端')} ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
           </div>)}</div>
           <button className="new-tab icon-button" title={t('新建终端 Ctrl+Shift+T')} aria-label={t('新建终端')} onClick={newTerminal}><Plus size={15} /></button>
-          <div className="tab-spacer" />
-          <button className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={connected ? t('远程文件管理（SFTP）') : t('请先连接服务器')} aria-label={t('文件')} aria-pressed={rightPanel === 'sftp'} disabled={!connected} onClick={() => togglePanel('sftp')}><FolderTree size={14} /><span>{t('文件')}</span></button>
-          <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={connected ? t('服务器监控') : t('请先连接服务器')} aria-label={t('监控')} aria-pressed={rightPanel === 'monitor'} disabled={!connected} onClick={() => togglePanel('monitor')}><Monitor size={14} /><span>{t('监控')}</span></button>
         </div>
 
-        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} />}</div>
-        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.1.0</span></footer>
+        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
+          if (!activeSessionId) return;
+          await openMonitorWindow(activeSessionId, activeServerName, t('服务器监控'));
+          setRightPanel(null);
+        }} />}{activeView === 'servers' && rightPanel === 'services' && <ServicePanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
+          if (!activeSessionId) return;
+          await openServicesWindow(activeSessionId, activeServerName, t('服务管理'));
+          setRightPanel(null);
+        }} />}</div>
+        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.2.0</span></footer>
       </main>
 
     </div>
@@ -260,10 +273,15 @@ function SettingsView({ theme, onThemeChange, language, onLanguageChange }: { th
     <div className="settings-section"><div><h3>{t('语言')}</h3><p>{t('选择界面显示语言。')}</p></div><div className="sftp-settings-control"><select aria-label={t('语言')} value={language} onChange={(event) => onLanguageChange(event.target.value as 'zh-CN' | 'en-US')}><option value="zh-CN">{t('中文')}</option><option value="en-US">English</option></select></div></div>
     <div className="settings-section"><div><h3>{t('外观')}</h3><p>{t('选择工作区主题。')}</p></div><div className="theme-switch" role="group" aria-label={t('外观主题')}><button className={theme === 'light' ? 'selected' : ''} aria-pressed={theme === 'light'} onClick={() => onThemeChange('light')}><Sun size={14} /><span>{t('浅色')}</span></button><button className={theme === 'dark' ? 'selected' : ''} aria-pressed={theme === 'dark'} onClick={() => onThemeChange('dark')}><Moon size={14} /><span>{t('暗色')}</span></button></div></div>
     <div className="settings-section"><div><h3>{t('SFTP 默认打开位置')}</h3><p>{t('选择文件管理打开在右侧、下方或独立窗口。')}</p></div><div className="sftp-settings-control"><select aria-label={t('SFTP 默认打开位置')} value={position} onChange={(event) => setPosition(event.target.value as SftpPosition)}><option value="right">{t('右侧')}</option><option value="bottom">{t('下方')}</option><option value="window">{t('新窗口')}</option></select></div></div>
+    <QuickCommandSettings />
     <GroupSettings />
   </div>;
 }
 
-export default App;
+export default function App() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.has('quickCommandAdd')) return <QuickCommandEditorWindow />;
+  return params.has('quickCommands') ? <QuickCommandSettings standalone /> : <MainApp />;
+}
 
 

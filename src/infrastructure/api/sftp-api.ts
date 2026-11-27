@@ -18,6 +18,7 @@ export const sftpGateway: SftpGateway = {
   externalEditDiscard: (editId) => invoke('sftp_edit_external_discard', { editId }),
   changePermissions: (browserId, path, permissions, recursive) => invoke('sftp_change_permissions', { browserId, path, permissions, recursive }),
   mkdir: (browserId, path) => invoke('sftp_mkdir', { browserId, path }),
+  createFile: (browserId, path) => invoke('sftp_create_file', { browserId, path }),
   remove: (browserId, path) => invoke('sftp_remove', { browserId, path, confirmed: true }),
   rename: (browserId, from, to) => invoke('sftp_rename', { browserId, from, to }),
   pickFile: (direction, suggestedName) => invoke('sftp_pick_file', { direction, suggestedName }),

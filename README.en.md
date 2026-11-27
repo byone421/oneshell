@@ -4,7 +4,7 @@
 
 [中文](README.md) | English
 
-OneShell brings server management, SSH terminals, SFTP transfers, and server monitoring into one workspace. Built with Tauri 2, Rust, React, and TypeScript, **v0.1.0** includes Chinese / English interfaces and light / dark themes.
+OneShell brings server management, SSH terminals, SFTP transfers, and server monitoring into one workspace. Built with Tauri 2, Rust, React, and TypeScript, **v0.2.0** includes Chinese / English interfaces and light / dark themes.
 
 ![OneShell English home screen](docs/home_en.png)
 
@@ -13,10 +13,12 @@ OneShell brings server management, SSH terminals, SFTP transfers, and server mon
 - **Server management**: add, edit, search, and favorite servers; customize group names, colors, and order; reconnect from connection history.
 - **SSH connections**: password, private key, and encrypted private key authentication; explicit SHA256 host fingerprint confirmation on first connection; changed host keys block connections.
 - **Tabbed terminals**: real remote shells powered by xterm.js, with independent terminals, Unicode input and output, search, clearing, reconnection, and terminal resizing.
-- **SFTP file management**: browse local and remote directories, upload and download files and folders, create directories, rename, delete, change permissions, and edit text with the built-in or an external editor.
+- **SFTP file management**: browse local and remote directories, upload and download files and folders, create files and directories, rename, delete, change permissions, and edit text with the built-in or an external editor.
 - **Transfer queue**: track progress and speed, cancel tasks, and resolve file conflicts while continuing to work in the terminal.
 - **Flexible file workspace**: dock SFTP on the right, at the bottom, or in a separate window, with resizable panes and directory tabs.
-- **Server monitoring**: collect CPU, memory, disk, network, and system load metrics from remote Linux servers over an existing SSH connection, with trend charts and no remote agent.
+- **Server monitoring**: collect CPU, memory, disk, network, and system load metrics from remote Linux servers over an existing SSH connection, with trend charts and no remote agent. The monitoring panel can open in a separate window.
+- **systemd service management**: view and search remote Linux service status, then confirm before starting, stopping, or restarting services. Actions use the current SSH user permissions, and the panel can open in a separate window.
+- **Quick commands**: save frequently used terminal commands by group, limit them to selected servers, and insert them from the terminal command bar. Commands can prompt for a path when used.
 - **Local storage**: SQLite stores server configuration, trusted host keys, and history; passwords and key passphrases stay in the operating system credential store.
 
 ## Download and run
@@ -37,23 +39,10 @@ Native macOS builds and GitHub Actions are configured; installation and runtime 
 
 1. Open the app and choose **Add server**. Enter the address, port, username, and authentication details. Private key authentication requires an absolute local key path.
 2. Verify the server's SHA256 fingerprint through a trusted channel before confirming the first connection.
-3. Open **Files** or **Monitor** from the terminal workspace. Use the plus button to create more terminals.
-4. Change the interface language, theme, and default SFTP position in **Settings**.
+3. Open **Files**, **Monitor**, or **Services** from the terminal workspace. Monitoring and service panels can open in separate windows. Use the plus button to create more terminals.
+4. Change the interface language, theme, and default SFTP position in **Settings**, where you can also manage quick commands. Select **Quick commands** from the terminal command bar to insert a command.
 
 Monitoring currently supports **remote Linux servers only**, regardless of the operating system running OneShell.
-
-### Keyboard shortcuts
-
-| Action | Windows | macOS |
-| --- | --- | --- |
-| New terminal | `Ctrl+Shift+T` | `⌘+Shift+T` |
-| Close current terminal tab | `Ctrl+W` | `⌘+W` |
-| Next terminal | `Ctrl+Tab` | `⌘+Tab`¹ |
-| Open file panel | `Ctrl+Shift+F` | `⌘+Shift+F` |
-| Open monitor panel | `Ctrl+Shift+M` | `⌘+Shift+M` |
-| Toggle fullscreen | `F11` | `F11`² |
-
-¹ macOS normally reserves `⌘+Tab` for switching applications; click a terminal tab instead. ² Some Mac keyboards require `Fn`, and system shortcuts may take priority. `Ctrl+C` is reserved for the terminal. Workspace shortcuts are disabled while editing regular form fields or composing IME input.
 
 ## Local development
 
