@@ -4,7 +4,7 @@
 
 中文 | [English](README.en.md)
 
-OneShell 将服务器管理、SSH 终端、SFTP 文件传输和服务器监控放在同一个工作区，基于 Tauri 2、Rust、React 和 TypeScript 构建。当前版本为 **v0.2.0**，支持中文 / 英文界面及浅色 / 暗色主题。
+OneShell 将服务器管理、SSH 终端、SFTP 文件传输和服务器监控放在同一个工作区，基于 Tauri 2、Rust、React 和 TypeScript 构建。当前版本为 **v0.3.0**，支持中文 / 英文界面及浅色 / 暗色主题。
 
 ![OneShell 中文主页](docs/home.png)
 

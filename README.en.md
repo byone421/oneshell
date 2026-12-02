@@ -4,7 +4,7 @@
 
 [中文](README.md) | English
 
-OneShell brings server management, SSH terminals, SFTP transfers, and server monitoring into one workspace. Built with Tauri 2, Rust, React, and TypeScript, **v0.2.0** includes Chinese / English interfaces and light / dark themes.
+OneShell brings server management, SSH terminals, SFTP transfers, and server monitoring into one workspace. Built with Tauri 2, Rust, React, and TypeScript, **v0.3.0** includes Chinese / English interfaces and light / dark themes.
 
 ![OneShell English home screen](docs/home_en.png)
 

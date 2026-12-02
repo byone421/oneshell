@@ -107,6 +107,8 @@ test('shortcuts support Ctrl/Command and preserve Ctrl+C, editing and compositio
     assert.equal(terminalShortcut(key('M', { ...modifier, shiftKey: true }), false), 'monitor');
   }
   assert.equal(terminalShortcut(key('c'), false), null);
+  assert.equal(terminalShortcut(key('T', { shiftKey: true }), true), 'new');
+  assert.equal(terminalShortcut(key('T', { shiftKey: true, isComposing: true }), true), null);
   assert.equal(terminalShortcut(key('w'), true), null);
   assert.equal(terminalShortcut(key('w', { isComposing: true }), false), null);
   assert.equal(terminalShortcut(key('F11', { ctrlKey: false }), false), 'fullscreen');

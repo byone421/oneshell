@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { Activity, ChevronDown, ChevronUp, FolderTree, Monitor, Unplug } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Eye, EyeOff, FolderTree, Monitor, Unplug } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
 import type { TerminalTab } from '@/domain/entities/terminal';
 import { createTerminalInput, createTerminalUseCases } from '@/application/use-cases/terminal';
@@ -18,16 +18,22 @@ import { windowApi } from '@/infrastructure/api/window-api';
 import { renderQuickCommand } from '@/application/use-cases/quick-commands';
 
 const useCases = createTerminalUseCases(terminalGateway);
-export function TerminalView({ tab, active, rightPanel, onTogglePanel }: { tab: TerminalTab; active: boolean; rightPanel: 'sftp' | 'monitor' | 'services' | null; onTogglePanel: (panel: 'sftp' | 'monitor' | 'services') => void }) {
+export function TerminalView({ tab, number, active, visible = active, fillRow = false, onActivate, rightPanel, onTogglePanel }: {
+  tab: TerminalTab; number?: number; active: boolean; visible?: boolean; fillRow?: boolean; onActivate?: () => void;
+  rightPanel: 'sftp' | 'monitor' | 'services' | null; onTogglePanel: (panel: 'sftp' | 'monitor' | 'services') => void;
+}) {
   const { t } = useI18n();
+  const section = useRef<HTMLElement>(null);
   const element = useRef<HTMLDivElement>(null);
   const runtime = useRef<{ terminal: Terminal; fit: () => void; search: SearchAddon; sendCommand: (command: string) => boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState('正在打开终端…');
   const [searching, setSearching] = useState(false);
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
   const [query, setQuery] = useState('');
   const [command, setCommand] = useState('');
   const [commandExpanded, setCommandExpanded] = useState(false);
+  const [commandBarCollapsed, setCommandBarCollapsed] = useState(false);
   const [pathCommand, setPathCommand] = useState<QuickCommand | null>(null);
   const [argumentPath, setArgumentPath] = useState('');
   const commandInput = useRef<HTMLTextAreaElement>(null);
@@ -36,7 +42,8 @@ export function TerminalView({ tab, active, rightPanel, onTogglePanel }: { tab: 
   const [generation, setGeneration] = useState(0);
   const activeRef = useRef(active);
   activeRef.current = active;
-  const sessionStatus = useSshStore((s) => s.sessions[tab.sessionId]?.status);
+  const sshStatus = useSshStore((s) => s.sessions[tab.sessionId]?.status);
+  const sessionStatus = tab.kind === 'local' ? 'connected' : sshStatus;
 
   useEffect(() => {
     const selectCommand = (event: StorageEvent) => {
@@ -64,7 +71,7 @@ export function TerminalView({ tab, active, rightPanel, onTogglePanel }: { tab: 
     let closed = false;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     let lastSize = '';
-    const info = { sessionId: tab.sessionId, channelId: crypto.randomUUID() };
+    const info = { sessionId: tab.sessionId, channelId: crypto.randomUUID(), ...(tab.kind === 'local' ? { localShell: tab.localShell ?? 'default' } : {}) };
     const terminal = new Terminal({
       cursorBlink: true, fontSize: 14, fontFamily: 'Cascadia Code, Consolas, Menlo, monospace', scrollback: 5000,
       allowProposedApi: true, theme: { background: '#171b22', foreground: '#dbe2ec', cursor: '#e4e9f1', selectionBackground: '#44516c' }
@@ -113,20 +120,32 @@ export function TerminalView({ tab, active, rightPanel, onTogglePanel }: { tab: 
       if (!closed) {
         setStatus('已连接'); setCanSend(true); fit();
         const focused = document.activeElement;
-        if (activeRef.current && !focused?.closest('input, [role="dialog"]')) terminal.focus();
+        if (activeRef.current && !focused?.closest('input, [role="dialog"], [role="alertdialog"], [role="menu"]')) terminal.focus();
       }
     }).catch(fail);
     return () => {
       disposed = true; ready = false;
       if (resizeTimer) clearTimeout(resizeTimer);
-      observer.disconnect(); input.dispose(); onData.dispose(); onBinary.dispose(); terminal.dispose();
+      observer.disconnect(); input.dispose(); onData.dispose(); onBinary.dispose();
+      terminal.element?.remove();
+      // xterm schedules viewport initialization during open and still needs its renderer for that task.
+      setTimeout(() => terminal.dispose());
       runtime.current = null;
       void useCases.close(info).catch(() => {});
     };
-  }, [tab.sessionId, generation]);
+  }, [tab.sessionId, tab.kind, tab.localShell, generation]);
 
-  useEffect(() => { if (active) requestAnimationFrame(() => { runtime.current?.fit(); runtime.current?.terminal.focus(); }); }, [active]);
+  useEffect(() => {
+    if (!active) return;
+    const frame = requestAnimationFrame(() => {
+      runtime.current?.fit();
+      const focused = document.activeElement;
+      if (!section.current?.contains(focused) && !focused?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]')) runtime.current?.terminal.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active]);
   const reconnect = async () => {
+    if (tab.kind === 'local') { setGeneration((n) => n + 1); return; }
     if (sessionStatus === 'connected') { setGeneration((n) => n + 1); return; }
     await useSshStore.getState().connect(tab.serverId);
   };
@@ -156,19 +175,35 @@ export function TerminalView({ tab, active, rightPanel, onTogglePanel }: { tab: 
     setContextMenu(null);
     terminal?.focus();
   };
-  return <section className="terminal-view" hidden={!active} aria-label={`${tab.title} ${t('终端')}`}>
-    <div className="terminal-toolbar">
+  const activate = (event: SyntheticEvent) => {
+    // Panel buttons select their terminal on click, after checking which session the panel shows.
+    if (!active && !(event.target instanceof Element && event.target.closest('[data-terminal-panel]'))) onActivate?.();
+  };
+  return <section ref={section} className={`terminal-view${fillRow ? ' fill-row' : ''}`} hidden={!visible} aria-label={`${tab.title} ${t('终端')}`}
+    onFocus={activate} onPointerDownCapture={activate}>
+    {onActivate && <div className="terminal-pane-heading">
+      <button className="terminal-pane-title" type="button" title={tab.title} aria-pressed={active}
+        onClick={() => runtime.current?.terminal.focus()}>{number && `${number}: `}{tab.title}</button>
+      <button className="terminal-pane-toolbar-toggle" type="button" aria-label={t(toolbarCollapsed ? '显示终端工具栏' : '隐藏终端工具栏')} aria-pressed={!toolbarCollapsed} title={t(toolbarCollapsed ? '显示终端工具栏' : '隐藏终端工具栏')} onClick={() => setToolbarCollapsed((collapsed) => !collapsed)}>
+        {toolbarCollapsed ? <Eye size={14} /> : <EyeOff size={14} />}
+      </button>
+    </div>}
+    <div className={`terminal-toolbar${toolbarCollapsed ? ' collapsed' : ''}`}>
+      {!toolbarCollapsed && <>
       <button onClick={() => void reconnect()}>{t('重连')}</button>
       <button onClick={() => { runtime.current?.terminal.clear(); runtime.current?.terminal.focus(); }}>{t('清屏')}</button>
       <button onClick={() => setSearching((s) => !s)}>{t('搜索')}</button>
       <span className="toolbar-spacer" />
-      {sessionStatus === 'connected' && <>
-        <button className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={t('远程文件管理（SFTP）')} aria-label={t('文件')} aria-pressed={rightPanel === 'sftp'} onClick={() => onTogglePanel('sftp')}><FolderTree size={14} /><span>{t('文件')}</span></button>
-        <button className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={t('服务器监控')} aria-label={t('监控')} aria-pressed={rightPanel === 'monitor'} onClick={() => onTogglePanel('monitor')}><Monitor size={14} /><span>{t('监控')}</span></button>
-        <button className={`tool-toggle ${rightPanel === 'services' ? 'active' : ''}`} title={t('systemctl 服务管理')} aria-label={t('服务')} aria-pressed={rightPanel === 'services'} onClick={() => onTogglePanel('services')}><Activity size={14} /><span>{t('服务')}</span></button>
+      {tab.kind === 'ssh' && sessionStatus === 'connected' && <>
+        <button data-terminal-panel className={`tool-toggle ${rightPanel === 'sftp' ? 'active' : ''}`} title={t('远程文件管理（SFTP）')} aria-label={t('文件')} aria-pressed={rightPanel === 'sftp'} onClick={() => onTogglePanel('sftp')}><FolderTree size={14} /><span>{t('文件')}</span></button>
+        <button data-terminal-panel className={`tool-toggle ${rightPanel === 'monitor' ? 'active' : ''}`} title={t('服务器监控')} aria-label={t('监控')} aria-pressed={rightPanel === 'monitor'} onClick={() => onTogglePanel('monitor')}><Monitor size={14} /><span>{t('监控')}</span></button>
+        <button data-terminal-panel className={`tool-toggle ${rightPanel === 'services' ? 'active' : ''}`} title={t('systemctl 服务管理')} aria-label={t('服务')} aria-pressed={rightPanel === 'services'} onClick={() => onTogglePanel('services')}><Activity size={14} /><span>{t('服务')}</span></button>
       </>}
       {status !== '已连接' && <small>{t(status)}</small>}
-      <button className="tool-toggle" onClick={() => void useSshStore.getState().disconnect(tab.sessionId)}><Unplug size={14} /><span>{t('断开 SSH')}</span></button>
+      {tab.kind === 'local'
+        ? <button className="tool-toggle" onClick={() => useTerminalStore.getState().remove(tab.id)}><Unplug size={14} /><span>{t('关闭终端')}</span></button>
+        : <button className="tool-toggle" onClick={() => void useSshStore.getState().disconnect(tab.sessionId)}><Unplug size={14} /><span>{t('断开 SSH')}</span></button>}
+      </>}
     </div>
     {searching && <div className="terminal-search"><input autoFocus aria-label={t('搜索终端输出')} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); find(e.shiftKey); } if (e.key === 'Escape') { setSearching(false); runtime.current?.terminal.focus(); } }} placeholder={t('搜索终端输出')} /><button onClick={() => find(true)}>{t('上一个')}</button><button onClick={() => find()}>{t('下一个')}</button><button onClick={() => { setSearching(false); runtime.current?.search.clearDecorations(); runtime.current?.terminal.focus(); }}>{t('关闭')}</button></div>}
     {error && <div className="terminal-error" role="alert">{error}</div>}
@@ -193,16 +228,19 @@ export function TerminalView({ tab, active, rightPanel, onTogglePanel }: { tab: 
       <button className="secondary-button" type="button" onClick={() => setPathCommand(null)}>{t('取消')}</button>
       <button type="submit" disabled={!canSend || !argumentPath.trim()}>{t('填入命令')}</button>
     </form>}
-    <form className={`terminal-command${commandExpanded ? ' expanded' : ''}`} aria-label={t('发送终端命令')} onSubmit={(event) => {
+    <form className={`terminal-command${commandExpanded ? ' expanded' : ''}${commandBarCollapsed ? ' collapsed' : ''}`} aria-label={t('发送终端命令')} onSubmit={(event) => {
       event.preventDefault();
       if (active && canSend && command.trim() && runtime.current?.sendCommand(command)) {
         setCommand(''); event.currentTarget.querySelector('textarea')?.focus();
       }
     }}>
+      <button className="terminal-command-collapse" type="button" aria-label={t(commandBarCollapsed ? '展开命令输入栏' : '收起命令输入栏')} aria-expanded={!commandBarCollapsed} title={t(commandBarCollapsed ? '展开' : '收起')} onClick={() => setCommandBarCollapsed((collapsed) => !collapsed)}>
+        {commandBarCollapsed ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+      </button>
+      <button className="terminal-quick-command" type="button" aria-label={t('快捷指令')} onClick={() => void windowApi.openQuickCommands('use', tab.serverId)}>{t('快捷指令')}</button>
       <button className="terminal-command-expand" type="button" aria-label={t(commandExpanded ? '收起命令编辑框' : '展开命令编辑框')} aria-expanded={commandExpanded} title={t(commandExpanded ? '收起' : '展开')} onClick={() => setCommandExpanded((expanded) => !expanded)}>
         {commandExpanded ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
       </button>
-      <button className="terminal-quick-command" type="button" aria-label={t('快捷指令')} onClick={() => void windowApi.openQuickCommands('use', tab.serverId)}>{t('快捷指令')}</button>
       <textarea ref={commandInput} aria-label={t('终端命令')} placeholder={t(commandExpanded ? '输入多行命令，Ctrl+Enter 发送' : '输入命令，按 Enter 发送到当前终端')} value={command} disabled={!canSend} autoComplete="off" spellCheck={false} rows={commandExpanded ? 5 : 1}
         onChange={(event) => setCommand(event.target.value)} onKeyDown={(event) => {
           if (event.key !== 'Enter') return;

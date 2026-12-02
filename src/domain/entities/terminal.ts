@@ -1,5 +1,5 @@
 export interface TerminalSize { cols: number; rows: number }
-export interface TerminalInfo { sessionId: string; channelId: string }
+export interface TerminalInfo { sessionId: string; channelId: string; localShell?: 'cmd' | 'powerShell' | 'default' }
 export interface TerminalPacket extends TerminalInfo {
   sequence: number;
   data: number[];
@@ -19,4 +19,6 @@ export interface TerminalTab {
   sessionId: string;
   serverId: string;
   title: string;
+  kind: 'ssh' | 'local';
+  localShell?: 'cmd' | 'powerShell' | 'default';
 }

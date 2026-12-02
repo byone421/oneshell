@@ -54,3 +54,38 @@ pub trait Terminals: Send + Sync {
     async fn close(&self, session_id: &str, channel_id: &str) -> Result<()>;
     async fn shutdown(&self);
 }
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalShell {
+    Cmd,
+    PowerShell,
+    Default,
+}
+
+#[async_trait]
+pub trait LocalTerminals: Send + Sync {
+    async fn open_local(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        size: TerminalSize,
+        shell: LocalShell,
+        output: Arc<dyn TerminalOutput>,
+    ) -> Result<TerminalInfo>;
+    async fn write_local(&self, session_id: &str, channel_id: &str, bytes: Vec<u8>) -> Result<()>;
+    async fn resize_local(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        size: TerminalSize,
+    ) -> Result<()>;
+    async fn acknowledge_local(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        sequence: u64,
+    ) -> Result<()>;
+    async fn close_local(&self, session_id: &str, channel_id: &str) -> Result<()>;
+    async fn shutdown_local(&self);
+}

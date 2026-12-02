@@ -8,12 +8,13 @@ export const terminalGateway: TerminalGateway = {
     if (!isDesktop()) throw new Error('终端连接需要桌面版。');
     const output = new Channel<TerminalPacket>();
     output.onmessage = onPacket;
-    return invoke('terminal_open', { ...info, size, output });
+    const { localShell, ...terminalInfo } = info;
+    return invoke(localShell ? 'local_terminal_open' : 'terminal_open', { ...terminalInfo, size, output, ...(localShell ? { shell: localShell } : {}) });
   },
-  write: (info, data) => invoke('terminal_write', { ...info, bytes: Array.from(data) }),
-  resize: (info, size) => invoke('terminal_resize', { ...info, size }),
-  acknowledge: (info, sequence) => invoke('terminal_ack', { ...info, sequence }),
-  close: (info) => invoke('terminal_close', { ...info })
+  write: (info, data) => { const { localShell, ...terminalInfo } = info; return invoke(localShell ? 'local_terminal_write' : 'terminal_write', { ...terminalInfo, bytes: Array.from(data) }); },
+  resize: (info, size) => { const { localShell, ...terminalInfo } = info; return invoke(localShell ? 'local_terminal_resize' : 'terminal_resize', { ...terminalInfo, size }); },
+  acknowledge: (info, sequence) => { const { localShell, ...terminalInfo } = info; return invoke(localShell ? 'local_terminal_ack' : 'terminal_ack', { ...terminalInfo, sequence }); },
+  close: (info) => { const { localShell, ...terminalInfo } = info; return invoke(localShell ? 'local_terminal_close' : 'terminal_close', { ...terminalInfo }); }
 };
 
 export async function toggleFullscreen() {

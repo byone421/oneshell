@@ -4,7 +4,7 @@ import type { TerminalTab } from '@/domain/entities/terminal';
 interface TerminalState {
   tabs: TerminalTab[];
   activeId: string | null;
-  open: (sessionId: string, serverId: string, title: string) => void;
+  open: (sessionId: string, serverId: string, title: string, kind?: 'ssh' | 'local', localShell?: TerminalTab['localShell']) => void;
   focusSession: (sessionId: string, serverId: string, title: string) => void;
   select: (id: string | null) => void;
   rename: (id: string, title: string) => void;
@@ -13,8 +13,8 @@ interface TerminalState {
 }
 export const useTerminalStore = create<TerminalState>((set, get) => ({
   tabs: [], activeId: null,
-  open: (sessionId, serverId, title) => {
-    const tab = { id: crypto.randomUUID(), sessionId, serverId, title };
+  open: (sessionId, serverId, title, kind = 'ssh', localShell) => {
+    const tab = { id: crypto.randomUUID(), sessionId, serverId, title, kind, localShell };
     set((s) => ({ tabs: [...s.tabs, tab], activeId: tab.id }));
   },
   focusSession: (sessionId, serverId, title) => {

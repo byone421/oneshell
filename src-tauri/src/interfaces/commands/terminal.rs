@@ -1,5 +1,5 @@
 use crate::{
-    application::use_cases::terminal::TerminalApplication,
+    application::use_cases::terminal::{LocalTerminalApplication, TerminalApplication},
     domain::{
         ssh::{Result, SshError},
         terminal::*,
@@ -55,6 +55,60 @@ pub async fn terminal_ack(
 #[tauri::command]
 pub async fn terminal_close(
     app: State<'_, TerminalApplication>,
+    session_id: String,
+    channel_id: String,
+) -> Result<()> {
+    app.close(&session_id, &channel_id).await
+}
+
+#[tauri::command]
+pub async fn local_terminal_open(
+    app: State<'_, LocalTerminalApplication>,
+    session_id: String,
+    channel_id: String,
+    size: TerminalSize,
+    shell: LocalShell,
+    output: Channel<TerminalPacket>,
+) -> Result<TerminalInfo> {
+    app.open(
+        &session_id,
+        &channel_id,
+        size,
+        shell,
+        Arc::new(Output(output)),
+    )
+    .await
+}
+#[tauri::command]
+pub async fn local_terminal_write(
+    app: State<'_, LocalTerminalApplication>,
+    session_id: String,
+    channel_id: String,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    app.write(&session_id, &channel_id, bytes).await
+}
+#[tauri::command]
+pub async fn local_terminal_resize(
+    app: State<'_, LocalTerminalApplication>,
+    session_id: String,
+    channel_id: String,
+    size: TerminalSize,
+) -> Result<()> {
+    app.resize(&session_id, &channel_id, size).await
+}
+#[tauri::command]
+pub async fn local_terminal_ack(
+    app: State<'_, LocalTerminalApplication>,
+    session_id: String,
+    channel_id: String,
+    sequence: u64,
+) -> Result<()> {
+    app.acknowledge(&session_id, &channel_id, sequence).await
+}
+#[tauri::command]
+pub async fn local_terminal_close(
+    app: State<'_, LocalTerminalApplication>,
     session_id: String,
     channel_id: String,
 ) -> Result<()> {

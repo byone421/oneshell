@@ -36,6 +36,26 @@ function serializedDraft(editor: InlineEditor) {
   const normalized = editor.draft.replace(/\r\n?/gu, '\n');
   return editor.lineEnding === '\r\n' ? normalized.replace(/\n/gu, '\r\n') : normalized;
 }
+function indentSelection(value: string, selectionStart: number, selectionEnd: number, outdent: boolean) {
+  const start = value.lastIndexOf('\n', selectionStart - 1) + 1;
+  const selectedEnd = selectionEnd > selectionStart && value[selectionEnd - 1] === '\n' ? selectionEnd - 1 : selectionEnd;
+  const lineEnd = value.indexOf('\n', selectedEnd);
+  const end = lineEnd < 0 ? value.length : lineEnd;
+  const lines = value.slice(start, end).split('\n');
+  let removedAtCaret = 0;
+  const updated = lines.map((line, index) => {
+    if (!outdent) return `\t${line}`;
+    const indent = line.match(/^(?:\t| {1,4})/u)?.[0] ?? '';
+    if (index === 0) removedAtCaret = Math.min(indent.length, Math.max(0, selectionStart - start));
+    return line.slice(indent.length);
+  }).join('\n');
+  const nextValue = value.slice(0, start) + updated + value.slice(end);
+  if (selectionStart === selectionEnd) {
+    const caret = outdent ? selectionStart - removedAtCaret : selectionStart + 1;
+    return { value: nextValue, selectionStart: caret, selectionEnd: caret };
+  }
+  return { value: nextValue, selectionStart: start, selectionEnd: start + updated.length };
+}
 const statusText = { queued: '排队中', running: '传输中', completed: '已完成', failed: '失败', cancelled: '已取消' };
 
 export interface SftpPanelHandle { prepareClose: () => Promise<boolean>; resume: () => void }
@@ -475,7 +495,16 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
     </section></div>, document.querySelector('.app-shell') ?? document.body)}
     {editor && createPortal(<div className="modal-backdrop sftp-editor-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-editor" role="dialog" aria-modal="true" aria-labelledby="sftp-editor-title">
       <header><div><h2 id="sftp-editor-title">{t('编辑')} · {editor.file.name}</h2><small>{editor.file.path}</small></div><button type="button" className="icon-button" aria-label={t('关闭编辑器')} onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>×</button></header>
-      <textarea autoFocus aria-label={t('文件内容')} spellCheck={false} value={editor.draft} onChange={(e) => setEditor({ ...editor, draft: e.target.value })} onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); if (editor.draft !== editor.original) setConfirmDiscard('inline'); else setEditor(null); } }} />
+      <textarea autoFocus aria-label={t('文件内容')} spellCheck={false} value={editor.draft} onChange={(e) => setEditor({ ...editor, draft: e.target.value })} onKeyDown={(e) => {
+        if (e.key === 'Escape') { e.preventDefault(); if (editor.draft !== editor.original) setConfirmDiscard('inline'); else setEditor(null); }
+        if (e.key === 'Tab') {
+          e.preventDefault();
+          const textarea = e.currentTarget;
+          const next = indentSelection(editor.draft, textarea.selectionStart, textarea.selectionEnd, e.shiftKey);
+          setEditor({ ...editor, draft: next.value });
+          requestAnimationFrame(() => textarea.setSelectionRange(next.selectionStart, next.selectionEnd));
+        }
+      }} />
       {editor.conflict && <div className="sftp-edit-conflict" role="alert"><p>{t('远程文件已被其他人修改。重新加载会丢弃当前草稿；覆盖会替换远程版本。')}</p><button type="button" disabled={busy} onClick={() => void reloadInline()}>{t('重新加载')}</button><button type="button" disabled={busy} onClick={() => void saveInline(true)}>{t('覆盖保存')}</button><button type="button" onClick={() => setEditor({ ...editor, conflict: false })}>{t('取消')}</button></div>}
       {error && <p className="sftp-error" role="alert">{t(error)}</p>}
       <footer className="dialog-footer"><span>{new TextEncoder().encode(serializedDraft(editor)).length.toLocaleString()} / 2,097,152 {t('字节')}</span><button type="button" className="secondary-button" disabled={busy} onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>{t('取消')}</button><button type="button" className="primary-button" disabled={busy || editor.draft === editor.original || new TextEncoder().encode(serializedDraft(editor)).length > 2 * 1024 * 1024} onClick={() => void saveInline()}>{t(busy ? '保存中…' : '保存')}</button></footer>

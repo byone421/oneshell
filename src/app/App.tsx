@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
+import type { TerminalTab } from '@/domain/entities/terminal';
 import type { ServerFormValues } from '@/application/dto/server-form';
 import { useServerStore } from '@/presentation/stores/server-store';
 import { ConnectionHistoryView } from '@/presentation/components/ConnectionHistoryView';
 import { HomeView } from '@/presentation/components/HomeView';
 import { HostKeyDialog } from '@/presentation/components/ConnectionPanel';
-import { TerminalWorkspace } from '@/presentation/components/TerminalWorkspace';
+import { TerminalWorkspace, type TerminalArrangement } from '@/presentation/components/TerminalWorkspace';
 import { WindowControls } from '@/presentation/components/WindowControls';
 import { ExitConfirmation } from '@/presentation/components/ExitConfirmation';
 import { SftpWorkspace } from '@/presentation/components/SftpWorkspace';
@@ -32,6 +33,11 @@ import appIcon from '@/assets/app-icon.png';
 
 type ActiveView = 'home' | 'servers' | 'history' | 'settings';
 type Theme = 'light' | 'dark';
+
+const maxArrangedTerminals = 8;
+const terminalArrangements = [
+  ['vertical', '垂直排列'], ['horizontal', '水平排列'], ['grid', '网格排列'], ['single', '恢复单窗口']
+] as const satisfies ReadonlyArray<readonly [TerminalArrangement, string]>;
 
 const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: '', authType: 'password', groupId: null, remark: '' };
 
@@ -60,7 +66,12 @@ function MainApp() {
   const [reordering, setReordering] = useState(false);
   const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light');
   const [showTabNumbers, setShowTabNumbers] = useState(() => localStorage.getItem('oneshell-show-tab-numbers') === 'true');
-  const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+  const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number; trigger: HTMLButtonElement | null; openLeft: boolean } | null>(null);
+  const [localTerminalMenu, setLocalTerminalMenu] = useState<{ left: number; top: number; trigger: HTMLButtonElement } | null>(null);
+  const [arrangementMenuOpen, setArrangementMenuOpen] = useState(false);
+  const [terminalArrangement, setTerminalArrangement] = useState<TerminalArrangement>('single');
+  const [arrangementLimit, setArrangementLimit] = useState<number | null>(null);
+  const arrangementDialog = useRef<HTMLDialogElement>(null);
   const [renamingTab, setRenamingTab] = useState<{ tabId: string; title: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const { servers, groups, selectedId, select, add, update, remove, load, error, reorderGroups } = useServerStore();
@@ -123,26 +134,54 @@ function MainApp() {
   const activeTab = tabs.find((tab) => tab.id === activeId);
   const activeSessionId = activeTab?.sessionId ?? null;
   const activeServerName = servers.find((server) => server.id === activeTab?.serverId)?.name ?? activeTab?.title;
-  const connected = useSshStore((s) => activeSessionId !== null && s.sessions[activeSessionId]?.status === 'connected');
-  const togglePanel = (panel: 'sftp' | 'monitor' | 'services') => {
-    if (!connected) return;
+  const togglePanel = (panel: 'sftp' | 'monitor' | 'services', tab: TerminalTab) => {
+    if (useSshStore.getState().sessions[tab.sessionId]?.status !== 'connected') return;
+    const sameVisibleSession = activeView === 'servers' && activeSessionId === tab.sessionId;
+    selectTab(tab.id);
     setActiveView('servers');
-    if (panel === 'sftp' && useSftpSettings.getState().position === 'window' && activeSessionId) {
+    if (panel === 'sftp' && useSftpSettings.getState().position === 'window') {
       if (!useTransferStore.getState().downloads.length) {
-        void openSftpWindow(activeSessionId, activeServerName).then(() => setRightPanel(null)).catch(reportWindowError);
+        const serverName = servers.find((server) => server.id === tab.serverId)?.name ?? tab.title;
+        void openSftpWindow(tab.sessionId, serverName).then(() => {
+          if (useTerminalStore.getState().activeId === tab.id) {
+            setRightPanel((current) => current === rightPanel ? null : current);
+          }
+        }).catch(reportWindowError);
         return;
       }
     }
-    setRightPanel((current) => activeView === 'servers' && current === panel ? null : panel);
+    setRightPanel((current) => sameVisibleSession && current === panel ? null : panel);
   };
   const newTerminal = () => {
     const active = tabs.find((tab) => tab.id === activeId);
-    const server = servers.find((s) => s.id === (active?.serverId ?? selectedId));
+    const server = servers.find((s) => s.id === (active?.kind === 'local' ? selectedId : active?.serverId ?? selectedId));
     if (!server) { selectTab(null); setActiveView('servers'); return; }
     const connected = Object.values(useSshStore.getState().sessions).find((s) => s.serverId === server.id && s.status === 'connected');
     if (connected) openTerminal(connected.sessionId, server.id, server.name);
     else void useSshStore.getState().connect(server.id);
     setActiveView('servers');
+  };
+  const openLocalTerminal = (shell: 'cmd' | 'powerShell' | 'default', title: string) => {
+    openTerminal(crypto.randomUUID(), 'local', title, 'local', shell);
+    setRightPanel(null);
+    setActiveView('servers');
+    setLocalTerminalMenu(null);
+  };
+  const localShells = navigator.userAgent.includes('Windows')
+    ? [['cmd', 'CMD'], ['powerShell', 'PowerShell']] as const
+    : [['default', navigator.userAgent.includes('Macintosh') ? 'zsh' : 'Bash']] as const;
+  const createTerminal = () => {
+    setLocalTerminalMenu(null);
+    if (isDesktop() && (activeTab?.kind === 'local' || (!activeTab && !selectedId))) {
+      const [shell, title] = localShells.find(([shell]) => shell === activeTab?.localShell) ?? localShells[0];
+      openLocalTerminal(shell, title);
+      return;
+    }
+    newTerminal();
+  };
+  const dismissLocalTerminalMenu = () => {
+    localTerminalMenu?.trigger.focus();
+    setLocalTerminalMenu(null);
   };
   const chooseServer = (id: string) => { select(id); selectTab(null); setActiveView('servers'); };
   const quickConnect = (server: Server) => {
@@ -156,14 +195,40 @@ function MainApp() {
   useEffect(() => {
     localStorage.setItem('oneshell-show-tab-numbers', String(showTabNumbers));
   }, [showTabNumbers]);
+  const arrangementOverLimit = tabs.length > maxArrangedTerminals;
+  useEffect(() => {
+    if (terminalArrangement === 'single' || !arrangementOverLimit) return;
+    setTerminalArrangement('single');
+    setArrangementLimit(tabs.length);
+  }, [arrangementOverLimit, tabs.length, terminalArrangement]);
+  useEffect(() => {
+    const dialog = arrangementDialog.current;
+    if (arrangementLimit !== null && dialog && !dialog.open) dialog.showModal();
+  }, [arrangementLimit]);
 
   const openTabMenu = (event: MouseEvent, tabId: string) => {
     event.preventDefault();
-    const tab = tabs.find((item) => item.id === tabId);
-    if (!tab) return;
     selectTab(tabId);
     setActiveView('servers');
-    setTabMenu({ tabId, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 210)), y: Math.max(8, Math.min(event.clientY, window.innerHeight - 235)) });
+    let x = Math.max(8, Math.min(event.clientX, window.innerWidth - 208));
+    const openLeft = x + 408 > window.innerWidth;
+    if (window.innerWidth > 430 && openLeft) x = Math.max(208, x);
+    const menuHeight = window.innerWidth <= 430 ? 400 : 270;
+    const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight));
+    setArrangementMenuOpen(false);
+    setTabMenu({ tabId, x, y, trigger: event.currentTarget.querySelector('button[role="tab"]'), openLeft });
+  };
+  const dismissTabMenu = () => {
+    tabMenu?.trigger?.focus();
+    setTabMenu(null);
+  };
+  const arrangeTerminals = (arrangement: TerminalArrangement) => {
+    dismissTabMenu();
+    if (arrangement !== 'single' && arrangementOverLimit) {
+      setArrangementLimit(tabs.length);
+      return;
+    }
+    setTerminalArrangement(arrangement);
   };
   const renameContextTab = () => {
     const tab = tabs.find((item) => item.id === tabMenu?.tabId);
@@ -210,20 +275,27 @@ function MainApp() {
     finally { setReordering(false); }
   };
 
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (serverForm || target?.closest('[role="dialog"], [role="alertdialog"]')) return;
+      const editingField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]')) && !target?.closest('.xterm');
+      const action = terminalShortcut(event, editingField);
+      if (!action) return;
+      event.preventDefault(); event.stopPropagation();
+      if (action === 'new') createTerminal();
+      if (action === 'close' && activeId) closeTab(activeId);
+      if (action === 'next') { nextTab(); setActiveView('servers'); }
+      if (activeTab && (action === 'files' || action === 'monitor')) togglePanel(action === 'files' ? 'sftp' : 'monitor', activeTab);
+      if (action === 'fullscreen') void toggleFullscreen().catch(reportWindowError);
+    };
+    window.addEventListener('keydown', handleShortcut, true);
+    return () => window.removeEventListener('keydown', handleShortcut, true);
+  }, [activeId, activeTab, closeTab, createTerminal, nextTab, reportWindowError, serverForm, togglePanel]);
+
   return <div className="app-shell" data-theme={theme} onContextMenuCapture={(event) => {
     const target = event.target;
     if (!(target instanceof Element) || !target.closest('input, textarea, select, [contenteditable="true"]')) event.preventDefault();
-  }} onKeyDownCapture={(event) => {
-    const target = event.target instanceof Element ? event.target : null;
-    const editingField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]')) && !target?.closest('.xterm');
-    const action = terminalShortcut(event.nativeEvent, editingField || Boolean(serverForm) || Boolean(target?.closest('[role="dialog"], [role="alertdialog"]')));
-    if (!action) return;
-    event.preventDefault(); event.stopPropagation();
-    if (action === 'new') newTerminal();
-    if (action === 'close' && activeId) closeTab(activeId);
-    if (action === 'next') { nextTab(); setActiveView('servers'); }
-    if (action === 'files' || action === 'monitor') togglePanel(action === 'files' ? 'sftp' : 'monitor');
-    if (action === 'fullscreen') void toggleFullscreen().catch((e: unknown) => setSshError(errorMessage(e)));
   }}>
     <header className="topbar" data-tauri-drag-region>
       <div className="brand"><img className="brand-mark" src={appIcon} alt="" width={21} height={21} /><span>OneShell</span></div>
@@ -238,6 +310,11 @@ function MainApp() {
       <p id="close-blocked-description">{t('仍有独立 SFTP 窗口打开。请先关闭这些窗口，或将它们移回主窗口，再关闭应用。')}</p>
       <div className="dialog-footer"><button type="button" className="primary-button" autoFocus onClick={() => setCloseBlocked(false)}>{t('知道了')}</button></div>
     </section></div>}
+    {arrangementLimit !== null && <dialog ref={arrangementDialog} className="dialog sftp-dialog arrangement-limit-dialog" role="alertdialog" aria-labelledby="arrangement-limit-title" aria-describedby="arrangement-limit-description" onClose={() => setArrangementLimit(null)}>
+      <h2 id="arrangement-limit-title">{t('窗口数量超过排列上限')}</h2>
+      <p id="arrangement-limit-description">{t('当前打开了 {count} 个终端，最多可排列 {limit} 个。请关闭部分选项卡后重试。', { count: arrangementLimit, limit: maxArrangedTerminals })}</p>
+      <form method="dialog" className="dialog-footer"><button className="primary-button" autoFocus>{t('知道了')}</button></form>
+    </dialog>}
     {renamingTab && <div className="modal-backdrop"><form className="dialog sftp-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-tab-title" onSubmit={(event) => {
       event.preventDefault();
       const title = renamingTab.title.trim();
@@ -287,18 +364,56 @@ function MainApp() {
           <button className={`connection-tab home-tab ${activeView === 'home' ? 'active' : ''}`} onClick={() => setActiveView('home')}><House size={14} />{t('概览')}</button>
           {selectedId !== null && <button className={`connection-tab ${activeView === 'servers' && activeId === null ? 'active' : ''}`} onClick={() => { selectTab(null); setActiveView('servers'); }}>{t('服务器')}</button>}
           <div className="terminal-tabs" role="tablist" aria-label={t('终端标签')}>{tabs.map((tab, index) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id} onContextMenu={(event) => openTabMenu(event, tab.id)}>
-            <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); setActiveView('servers'); }}><Terminal size={14} /><span>{showTabNumbers && `${index + 1}: `}{tab.title}</span></button>
+            <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); if (tab.kind === 'local') setRightPanel(null); setActiveView('servers'); }}><Terminal size={14} /><span>{showTabNumbers && `${index + 1}: `}{tab.title}</span></button>
             <button title={t('只关闭此终端')} aria-label={`${t('关闭终端')} ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
           </div>)}</div>
-          <button className="new-tab icon-button" title={t('新建终端 Ctrl+Shift+T')} aria-label={t('新建终端')} onClick={newTerminal}><Plus size={15} /></button>
+          <div className={`new-tab-actions${localTerminalMenu ? ' menu-open' : ''}`}>
+            <button type="button" className="icon-button" title={t('新建终端 Ctrl+Shift+T')} aria-label={t('新建终端')} aria-keyshortcuts="Control+Shift+T Meta+Shift+T" onClick={createTerminal}><Plus size={15} aria-hidden="true" /></button>
+            <button type="button" className="icon-button new-tab-dropdown" title={t('终端类型')} aria-label={t('终端类型')} aria-haspopup="menu" aria-expanded={localTerminalMenu !== null}
+              aria-controls={localTerminalMenu ? 'new-terminal-menu' : undefined} onClick={(event) => {
+                if (localTerminalMenu) { dismissLocalTerminalMenu(); return; }
+                const trigger = event.currentTarget;
+                const rect = trigger.getBoundingClientRect();
+                const width = 200;
+                const height = isDesktop() ? 112 : 42;
+                setLocalTerminalMenu({
+                  left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+                  top: rect.bottom + height + 8 <= window.innerHeight ? rect.bottom + 4 : Math.max(8, rect.top - height - 4),
+                  trigger
+                });
+              }}><ChevronDown size={12} aria-hidden="true" /></button>
+          </div>
         </div>
+        {localTerminalMenu && <>
+          <button className="tab-context-backdrop" tabIndex={-1} aria-label={t('关闭菜单')} onClick={dismissLocalTerminalMenu} />
+          <div id="new-terminal-menu" className="tab-context-menu local-terminal-menu" role="menu" aria-label={t('终端类型')} style={{ left: localTerminalMenu.left, top: localTerminalMenu.top }} onKeyDown={(event) => { if (event.key === 'Escape') dismissLocalTerminalMenu(); }}>
+            <button role="menuitem" autoFocus onClick={() => { setLocalTerminalMenu(null); newTerminal(); }}>{t('SSH 终端')}</button>
+            {isDesktop() && <>
+              <div className="tab-context-separator" />
+              {localShells.map(([shell, title]) => <button key={shell} role="menuitem" onClick={() => openLocalTerminal(shell, title)}>{t('本地终端')} · {title}</button>)}
+            </>}
+          </div>
+        </>}
         {tabMenu && <>
-          <button className="tab-context-backdrop" aria-label={t('关闭菜单')} onClick={() => setTabMenu(null)} />
-          <div className="tab-context-menu" role="menu" aria-label={t('终端标签菜单')} style={{ left: tabMenu.x, top: tabMenu.y }} onContextMenu={(event) => event.preventDefault()}>
-            <button role="menuitem" onClick={() => { setTabMenu(null); newTerminal(); }}>{t('新建选项卡')}</button>
+          <button className="tab-context-backdrop" tabIndex={-1} aria-label={t('关闭菜单')} onClick={dismissTabMenu} />
+          <div className="tab-context-menu terminal-tab-menu" role="menu" aria-label={t('终端标签菜单')} style={{ left: tabMenu.x, top: tabMenu.y }} onContextMenu={(event) => event.preventDefault()}
+            onKeyDown={(event) => { if (event.key === 'Escape') dismissTabMenu(); }}
+            onPointerOver={(event) => { if (event.target instanceof Element && event.target.closest('button') && !event.target.closest('.tab-arrangement')) setArrangementMenuOpen(false); }}>
+            <button role="menuitem" autoFocus onClick={() => { setTabMenu(null); newTerminal(); }}>{t('新建选项卡')}</button>
             <button role="menuitem" onClick={() => closeContextTabs(() => false)}>{t('关闭所有')}</button>
             <button role="menuitem" onClick={() => closeContextTabs((index) => index === tabs.findIndex((tab) => tab.id === tabMenu.tabId))}>{t('关闭其他')}</button>
             <button role="menuitem" onClick={() => closeContextTabs((index) => index <= tabs.findIndex((tab) => tab.id === tabMenu.tabId))}>{t('关闭右侧')}</button>
+            <div className="tab-context-separator" />
+            <div className={`tab-arrangement${tabMenu.openLeft ? ' opens-left' : ''}`} onPointerEnter={(event) => { if (event.pointerType === 'mouse') setArrangementMenuOpen(true); }}>
+              <button role="menuitem" aria-haspopup="menu" aria-expanded={arrangementMenuOpen} aria-controls={arrangementMenuOpen ? 'terminal-arrangement-menu' : undefined} onClick={() => setArrangementMenuOpen(true)} onKeyDown={(event) => { if (event.key === 'ArrowRight') { event.preventDefault(); setArrangementMenuOpen(true); requestAnimationFrame(() => document.querySelector<HTMLElement>('#terminal-arrangement-menu button')?.focus()); } }}>
+                {t('排列方式')}<ChevronRight size={14} aria-hidden="true" />
+              </button>
+              {arrangementMenuOpen && <div className="tab-arrangement-menu" id="terminal-arrangement-menu" role="menu" aria-label={t('排列方式')}>
+                {terminalArrangements.map(([arrangement, label]) => <button key={arrangement} role="menuitemradio" aria-checked={terminalArrangement === arrangement} onClick={() => arrangeTerminals(arrangement)}>
+                  <span>{t(label)}</span><span aria-hidden="true">{terminalArrangement === arrangement ? '✓' : ''}</span>
+                </button>)}
+              </div>}
+            </div>
             <div className="tab-context-separator" />
             <button role="menuitem" onClick={renameContextTab}>{t('重命名')}</button>
             <div className="tab-context-separator" />
@@ -306,7 +421,7 @@ function MainApp() {
           </div>
         </>}
 
-        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} onConfigure={() => selected ? openEdit(selected) : openCreate()} rightPanel={rightPanel} onTogglePanel={togglePanel} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
+        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} arrangement={arrangementOverLimit ? 'single' : terminalArrangement} showTabNumbers={showTabNumbers} onConfigure={() => selected ? openEdit(selected) : openCreate()} rightPanel={rightPanel} onTogglePanel={togglePanel} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
           if (!activeSessionId) return;
           await openMonitorWindow(activeSessionId, activeServerName, t('服务器监控'));
           setRightPanel(null);
@@ -315,7 +430,7 @@ function MainApp() {
           await openServicesWindow(activeSessionId, activeServerName, t('服务管理'));
           setRightPanel(null);
         }} />}</div>
-        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.2.0</span></footer>
+        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.3.0</span></footer>
       </main>
 
     </div>

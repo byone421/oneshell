@@ -7,6 +7,61 @@ use std::sync::Arc;
 pub struct TerminalApplication {
     pub terminals: Arc<dyn Terminals>,
 }
+
+pub struct LocalTerminalApplication {
+    pub terminals: Arc<dyn LocalTerminals>,
+}
+
+impl LocalTerminalApplication {
+    pub async fn open(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        size: TerminalSize,
+        shell: LocalShell,
+        output: Arc<dyn TerminalOutput>,
+    ) -> Result<TerminalInfo> {
+        uuid::Uuid::parse_str(channel_id)
+            .map_err(|_| SshError::InvalidInput("终端 ID 无效".into()))?;
+        self.terminals
+            .open_local(session_id, channel_id, size.validate()?, shell, output)
+            .await
+    }
+    pub async fn write(&self, session_id: &str, channel_id: &str, bytes: Vec<u8>) -> Result<()> {
+        if bytes.len() > 16384 {
+            return Err(SshError::InvalidInput("终端单次输入不能超过 16 KiB".into()));
+        }
+        self.terminals
+            .write_local(session_id, channel_id, bytes)
+            .await
+    }
+    pub async fn resize(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        size: TerminalSize,
+    ) -> Result<()> {
+        self.terminals
+            .resize_local(session_id, channel_id, size.validate()?)
+            .await
+    }
+    pub async fn acknowledge(
+        &self,
+        session_id: &str,
+        channel_id: &str,
+        sequence: u64,
+    ) -> Result<()> {
+        self.terminals
+            .acknowledge_local(session_id, channel_id, sequence)
+            .await
+    }
+    pub async fn close(&self, session_id: &str, channel_id: &str) -> Result<()> {
+        self.terminals.close_local(session_id, channel_id).await
+    }
+    pub async fn shutdown(&self) {
+        self.terminals.shutdown_local().await;
+    }
+}
 impl TerminalApplication {
     pub async fn open(
         &self,

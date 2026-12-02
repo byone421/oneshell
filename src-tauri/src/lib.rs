@@ -5,11 +5,23 @@ mod infrastructure;
 mod interfaces;
 mod state;
 
+async fn shutdown_component<F>(
+    name: &'static str,
+    timeout: std::time::Duration,
+    shutdown: F,
+) where
+    F: std::future::Future<Output = ()>,
+{
+    if tokio::time::timeout(timeout, shutdown).await.is_err() {
+        tracing::warn!(component = name, ?timeout, "Shutdown timed out");
+    }
+}
+
 pub fn run() {
     use application::use_cases::monitor::MonitorApplication;
     use application::use_cases::sftp::SftpApplication;
     use application::use_cases::ssh::SshApplication;
-    use application::use_cases::terminal::TerminalApplication;
+    use application::use_cases::terminal::{LocalTerminalApplication, TerminalApplication};
     use std::sync::{
         atomic::{AtomicU8, Ordering},
         Arc,
@@ -101,6 +113,9 @@ pub fn run() {
                     sessions.clone(),
                 )),
             });
+            app.manage(LocalTerminalApplication {
+                terminals: Arc::new(infrastructure::local_terminal::LocalTerminalManager::new()),
+            });
             app.manage(application::use_cases::services::ServicesApplication {
                 services: Arc::new(infrastructure::services::SshServiceManager::new(
                     sessions.clone(),
@@ -161,6 +176,11 @@ pub fn run() {
             interfaces::commands::terminal::terminal_resize,
             interfaces::commands::terminal::terminal_ack,
             interfaces::commands::terminal::terminal_close,
+            interfaces::commands::terminal::local_terminal_open,
+            interfaces::commands::terminal::local_terminal_write,
+            interfaces::commands::terminal::local_terminal_resize,
+            interfaces::commands::terminal::local_terminal_ack,
+            interfaces::commands::terminal::local_terminal_close,
             interfaces::commands::sftp::sftp_open,
             interfaces::commands::sftp::sftp_close,
             interfaces::commands::sftp::sftp_list,
@@ -229,16 +249,52 @@ pub fn run() {
                 let app = app.clone();
                 let exiting = exiting.clone();
                 tauri::async_runtime::spawn(async move {
-                    app.state::<MonitorApplication>().monitors.shutdown().await;
-                    app.state::<Arc<application::use_cases::upload::UploadApplication>>()
-                        .shutdown()
-                        .await;
-                    app.state::<SftpApplication>().files.shutdown().await;
-                    app.state::<TerminalApplication>()
-                        .terminals
-                        .shutdown()
-                        .await;
-                    app.state::<SshApplication>().sessions.shutdown().await;
+                    let short_timeout = std::time::Duration::from_secs(1);
+                    shutdown_component(
+                        "monitor",
+                        short_timeout,
+                        async { app.state::<MonitorApplication>().monitors.shutdown().await },
+                    )
+                    .await;
+                    shutdown_component(
+                        "upload",
+                        short_timeout,
+                        async {
+                            app.state::<Arc<application::use_cases::upload::UploadApplication>>()
+                                .shutdown()
+                                .await
+                        },
+                    )
+                    .await;
+                    shutdown_component(
+                        "sftp",
+                        short_timeout,
+                        async { app.state::<SftpApplication>().files.shutdown().await },
+                    )
+                    .await;
+                    shutdown_component(
+                        "terminal",
+                        short_timeout,
+                        async {
+                            app.state::<TerminalApplication>()
+                                .terminals
+                                .shutdown()
+                                .await
+                        },
+                    )
+                    .await;
+                    shutdown_component(
+                        "local_terminal",
+                        short_timeout,
+                        async { app.state::<LocalTerminalApplication>().shutdown().await },
+                    )
+                    .await;
+                    shutdown_component(
+                        "ssh",
+                        std::time::Duration::from_secs(3),
+                        async { app.state::<SshApplication>().sessions.shutdown().await },
+                    )
+                    .await;
                     exiting.store(2, Ordering::SeqCst);
                     app.exit(0);
                 });
