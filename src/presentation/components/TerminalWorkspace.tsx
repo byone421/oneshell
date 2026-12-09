@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { Server } from '@/domain/entities/server';
 import type { TerminalTab } from '@/domain/entities/terminal';
+import type { Theme, TerminalThemeId } from '@/presentation/themes';
 import { ConnectionPanel } from './ConnectionPanel';
 import { TerminalView } from './TerminalView';
 import { useSshStore } from '@/presentation/stores/ssh-store';
@@ -8,7 +9,9 @@ import { useTerminalStore } from '@/presentation/stores/terminal-store';
 
 export type TerminalArrangement = 'single' | 'vertical' | 'horizontal' | 'grid';
 
-export function TerminalWorkspace({ servers, selected, visible, arrangement, showTabNumbers, onConfigure, rightPanel, onTogglePanel }: {
+export function TerminalWorkspace({ theme, terminalTheme, servers, selected, visible, arrangement, showTabNumbers, onConfigure, rightPanel, onTogglePanel }: {
+  theme: Theme;
+  terminalTheme: TerminalThemeId;
   servers: Server[]; selected: Server | null; visible: boolean; onConfigure: () => void;
   arrangement: TerminalArrangement;
   showTabNumbers: boolean;
@@ -28,8 +31,8 @@ export function TerminalWorkspace({ servers, selected, visible, arrangement, sho
     }
   }, [sessions, servers, open, tabs]);
   const arranged = arrangement !== 'single' && tabs.length > 1 && activeId !== null;
-  const columns = arrangement === 'vertical' ? 1 : arrangement === 'horizontal' ? tabs.length : Math.ceil(tabs.length / 2);
-  const rows = arrangement === 'horizontal' ? 1 : arrangement === 'vertical' ? tabs.length : Math.ceil(tabs.length / 2);
+  const columns = arrangement === 'vertical' ? 1 : arrangement === 'horizontal' ? tabs.length : arrangement === 'grid' && tabs.length === 2 ? 2 : Math.ceil(tabs.length / 2);
+  const rows = arrangement === 'horizontal' ? 1 : arrangement === 'vertical' ? tabs.length : arrangement === 'grid' ? Math.ceil(tabs.length / columns) : Math.ceil(tabs.length / 2);
   const fillLastColumn = arranged && arrangement === 'grid' && tabs.length % 2 === 1;
   const columnSizes = trackSizes.columns.length === columns ? trackSizes.columns : Array(columns).fill(1 / columns);
   const rowSizes = trackSizes.rows.length === rows ? trackSizes.rows : Array(rows).fill(1 / rows);
@@ -87,7 +90,7 @@ export function TerminalWorkspace({ servers, selected, visible, arrangement, sho
       gridTemplateRows: rowSizes.map((size) => `minmax(0, ${size}fr)`).join(' ')
     } : undefined}>
     <div className="connection-stage" hidden={activeId !== null}><ConnectionPanel selected={selected} onConfigure={onConfigure} /></div>
-    {tabs.map((tab, index) => <TerminalView key={tab.id} tab={tab} number={showTabNumbers ? index + 1 : undefined} active={visible && tab.id === activeId}
+    {tabs.map((tab, index) => <TerminalView key={tab.id} tab={tab} theme={theme} terminalTheme={terminalTheme} number={showTabNumbers ? index + 1 : undefined} active={visible && tab.id === activeId}
       fillRow={fillLastColumn && index === tabs.length - 1}
       visible={visible && (arranged || tab.id === activeId)} onActivate={arranged ? () => select(tab.id) : undefined}
       rightPanel={tab.id === activeId ? rightPanel : null} onTogglePanel={(panel) => onTogglePanel(panel, tab)} />)}

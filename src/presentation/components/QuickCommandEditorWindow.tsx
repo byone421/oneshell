@@ -3,6 +3,7 @@ import { useI18n } from '@/presentation/i18n';
 import { useQuickCommandStore, type QuickCommand } from '@/presentation/stores/quick-command-store';
 import { useServerStore } from '@/presentation/stores/server-store';
 import { windowApi } from '@/infrastructure/api/window-api';
+import { useTheme } from '@/presentation/use-theme';
 
 const empty: QuickCommand = { id: '', name: '', group: '', command: '', serverId: null };
 const editorRequestKey = 'oneshell-quick-command-editor-request';
@@ -16,6 +17,7 @@ function readEditorRequest(): string {
 
 export function QuickCommandEditorWindow() {
   const { t } = useI18n();
+  const [theme] = useTheme();
   const servers = useServerStore((state) => state.servers);
   const [draft, setDraft] = useState(empty);
   useEffect(() => { void useServerStore.getState().load(); }, []);
@@ -37,7 +39,7 @@ export function QuickCommandEditorWindow() {
     void windowApi.destroy();
   };
 
-  return <main className="quick-command-window quick-command-editor-window" data-theme={localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light'}>
+  return <main className="quick-command-window quick-command-editor-window" data-theme={theme}>
     <section className="quick-command-editor">
       <header><span className="eyebrow">{t('快捷指令')}</span><h1>{t(draft.id ? '编辑快捷指令' : '新增快捷指令')}</h1><p>{t('填写名称、分组和要插入终端的命令。')}</p></header>
       <form className="quick-command-form" onSubmit={save}>

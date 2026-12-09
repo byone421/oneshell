@@ -12,6 +12,7 @@ import { exchangeSftpWorkspace, windowApi } from '@/infrastructure/api/window-ap
 import { restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import { SftpPanel, type SftpPanelHandle } from './SftpPanel';
 import { useI18n } from '@/presentation/i18n';
+import { useTheme } from '@/presentation/use-theme';
 
 export function SftpWindow({ sessionId }: { sessionId: string }) {
   const { t } = useI18n();
@@ -24,7 +25,7 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
   const [locked, setLocked] = useState(false);
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [theme, setTheme] = useState(() => localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light');
+  const [theme] = useTheme();
   const { position, setPosition } = useSftpSettings();
   const move = async (next: SftpPosition) => {
     if (next === 'window' || locked || moving || !ready) return;
@@ -44,11 +45,6 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
     // Effects run after the restored workspace (or its startup error) is rendered.
     void windowApi.show().catch((error: unknown) => setError(errorMessage(error)));
   }, [ready, error]);
-  useEffect(() => {
-    const syncTheme = (event: StorageEvent) => { if (event.key === 'oneshell-theme') setTheme(event.newValue === 'dark' ? 'dark' : 'light'); };
-    window.addEventListener('storage', syncTheme);
-    return () => window.removeEventListener('storage', syncTheme);
-  }, []);
   useEffect(() => {
     if (!isDesktop()) { setError(t('独立 SFTP 窗口需要桌面版。')); return; }
     let disposed = false;

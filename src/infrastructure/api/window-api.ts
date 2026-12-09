@@ -1,11 +1,53 @@
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { getAllWebviewWindows, WebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { isDesktop } from './ssh-api';
 import { emitTo, listen } from '@tauri-apps/api/event';
 import { invoke } from '@tauri-apps/api/core';
 
 interface WorkspaceMessage { sessionId: string; replyTo: string; replyEvent: string; snapshot?: string }
 // Window transport only; the presentation layer owns the directory snapshot format.
+const quickCommandsDisabledWindowsKey = 'oneshell-quick-commands-disabled-windows';
+
+async function lockOtherWindows() {
+  const windows = await getAllWebviewWindows();
+  if (localStorage.getItem(quickCommandsDisabledWindowsKey) === null) {
+    const disabled = await Promise.all(windows.map(async (view) => await view.isEnabled() ? null : view.label));
+    localStorage.setItem(quickCommandsDisabledWindowsKey, JSON.stringify(disabled.filter((label): label is string => label !== null)));
+  }
+  await Promise.all(windows.filter((view) => view.label !== 'quick-commands').map((view) => view.setEnabled(false)));
+  const quickCommands = windows.find((view) => view.label === 'quick-commands');
+  if (quickCommands) await quickCommands.setEnabled(true);
+}
+
+async function restoreOtherWindows() {
+  const savedState = localStorage.getItem(quickCommandsDisabledWindowsKey);
+  if (savedState === null) return;
+  let disabled: string[] = [];
+  try {
+    const saved: unknown = JSON.parse(savedState);
+    if (Array.isArray(saved)) disabled = saved.filter((label): label is string => typeof label === 'string');
+  } catch { /* Use the default enabled state when saved state is invalid. */ }
+  const windows = await getAllWebviewWindows();
+  await Promise.allSettled(windows.map(async (view) => {
+    await view.setEnabled(!disabled.includes(view.label));
+    if (view.label === 'quick-commands' || view.label === 'quick-command-add') await view.setAlwaysOnTop(false);
+  }));
+  localStorage.removeItem(quickCommandsDisabledWindowsKey);
+}
+
+function getWindowAppearance() {
+  const preference = localStorage.getItem('oneshell-theme') ?? 'light';
+  const backgroundColors: Record<string, string> = {
+    light: '#ffffff', dark: '#212121', midnight: '#111827', forest: '#14231d',
+    violet: '#f8f6fa', amber: '#faf7f0', sage: '#f5f7f1', rose: '#faf5f6', clay: '#f8f5f0'
+  };
+  const dark = preference === 'dark' || preference === 'midnight' || preference === 'forest';
+  return {
+    theme: dark ? 'dark' as const : 'light' as const,
+    backgroundColor: backgroundColors[preference] ?? '#ffffff'
+  };
+}
+
 export async function hostSftpWorkspaces(read: (sessionId: string) => string, write: (sessionId: string, snapshot: string) => void) {
   return listen<WorkspaceMessage>('sftp://workspace', async ({ payload }) => {
     try {
@@ -48,13 +90,12 @@ export function openSftpWindow(sessionId: string, serverName?: string): Promise<
       if (await existing.isVisible()) await existing.setFocus();
       return;
     }
-    const theme = localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light';
+    const appearance = getWindowAppearance();
     const view = new WebviewWindow(label, {
       url: `index.html?sftpSession=${encodeURIComponent(sessionId)}`,
       title: `SFTP${serverName ? ` · ${serverName}` : ''} — OneShell`,
       width: 1200, height: 780, dragDropEnabled: false,
-      visible: false, focus: false, theme,
-      backgroundColor: theme === 'dark' ? '#212121' : '#ffffff'
+      visible: false, focus: false, ...appearance
     });
     await new Promise<void>((resolve, reject) => {
       void view.once('tauri://created', () => resolve()).catch(reject);
@@ -78,13 +119,12 @@ export function openServicesWindow(sessionId: string, serverName?: string, servi
       if (await existing.isVisible()) await existing.setFocus();
       return;
     }
-    const theme = localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light';
+    const appearance = getWindowAppearance();
     const view = new WebviewWindow(label, {
       url: `index.html?servicesSession=${encodeURIComponent(sessionId)}`,
       title: `${serverName ? `${serverName} · ` : ''}${serviceTitle} — OneShell`,
       width: 1040, height: 720, minWidth: 760, minHeight: 520, dragDropEnabled: false,
-      visible: false, focus: false, theme,
-      backgroundColor: theme === 'dark' ? '#212121' : '#ffffff'
+      visible: false, focus: false, ...appearance
     });
     await new Promise<void>((resolve, reject) => {
       void view.once('tauri://created', () => resolve()).catch(reject);
@@ -108,13 +148,12 @@ export function openMonitorWindow(sessionId: string, serverName?: string, monito
       if (await existing.isVisible()) await existing.setFocus();
       return;
     }
-    const theme = localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light';
+    const appearance = getWindowAppearance();
     const view = new WebviewWindow(label, {
       url: `index.html?monitorSession=${encodeURIComponent(sessionId)}`,
       title: `${serverName ? `${serverName} · ` : ''}${monitorTitle} — OneShell`,
       width: 1040, height: 760, minWidth: 720, minHeight: 520, dragDropEnabled: false,
-      visible: false, focus: false, theme,
-      backgroundColor: theme === 'dark' ? '#212121' : '#ffffff'
+      visible: false, focus: false, ...appearance
     });
     await new Promise<void>((resolve, reject) => {
       void view.once('tauri://created', () => resolve()).catch(reject);
@@ -130,17 +169,47 @@ export async function openQuickCommandsWindow(mode: 'manage' | 'use', serverId?:
   if (!isDesktop()) throw new Error('快捷指令窗口需要桌面版。');
   localStorage.setItem('oneshell-quick-command-mode', mode);
   localStorage.setItem('oneshell-quick-command-server', serverId ?? '');
-  const existing = await WebviewWindow.getByLabel('quick-commands');
-  if (existing) { await existing.setAlwaysOnTop(false); await existing.show(); await existing.setFocus(); return; }
-  const theme = localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light';
-  const view = new WebviewWindow('quick-commands', {
-    url: 'index.html?quickCommands=1', title: '快捷指令 — OneShell', width: 900, height: 700,
-    minWidth: 680, minHeight: 480, dragDropEnabled: false, visible: true, focus: true, alwaysOnTop: false, theme,
-    backgroundColor: theme === 'dark' ? '#212121' : '#ffffff'
-  });
-  await new Promise<void>((resolve, reject) => {
-    void view.once('tauri://created', () => resolve()).catch(reject);
-    void view.once('tauri://error', (event) => reject(new Error(String(event.payload)))).catch(reject);
+  try {
+    const existing = await WebviewWindow.getByLabel('quick-commands');
+    if (existing) {
+      await existing.setEnabled(true);
+      await existing.setAlwaysOnTop(false);
+      await existing.show();
+      await existing.setFocus();
+      await lockOtherWindows();
+      return;
+    }
+    const appearance = getWindowAppearance();
+    const view = new WebviewWindow('quick-commands', {
+      url: 'index.html?quickCommands=1', title: '快捷指令 — OneShell', width: 900, height: 700,
+      minWidth: 680, minHeight: 480, dragDropEnabled: false, visible: true, focus: true, parent: 'main', alwaysOnTop: false, ...appearance
+    });
+    await new Promise<void>((resolve, reject) => {
+      void view.once('tauri://created', () => resolve()).catch(reject);
+      void view.once('tauri://error', (event) => reject(new Error(String(event.payload)))).catch(reject);
+    });
+    await lockOtherWindows();
+  } catch (error) {
+    await restoreOtherWindows();
+    throw error;
+  }
+}
+
+export async function closeQuickCommandsWindow(): Promise<void> {
+  await restoreOtherWindows();
+  await getCurrentWindow().destroy();
+}
+
+export async function recoverQuickCommandsModal(): Promise<void> {
+  if (!isDesktop()) return;
+  if (await WebviewWindow.getByLabel('quick-commands')) return;
+  await restoreOtherWindows();
+}
+
+export function onQuickCommandsWindowClose(): Promise<() => void> {
+  if (!isDesktop()) return Promise.resolve(() => {});
+  return getCurrentWindow().onCloseRequested(async () => {
+    await restoreOtherWindows();
   });
 }
 
@@ -151,12 +220,11 @@ export function openQuickCommandEditorWindow(commandId?: string): Promise<void> 
   if (openingQuickCommandEditor) return openingQuickCommandEditor;
   openingQuickCommandEditor = (async () => {
     const existing = await WebviewWindow.getByLabel('quick-command-add');
-    if (existing) { await existing.show(); await existing.setFocus(); return; }
-    const theme = localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light';
+    if (existing) { await existing.setEnabled(true); await existing.setAlwaysOnTop(false); await existing.show(); await existing.setFocus(); return; }
+    const appearance = getWindowAppearance();
     const view = new WebviewWindow('quick-command-add', {
       url: 'index.html?quickCommandAdd=1', title: '新增快捷指令 — OneShell', width: 720, height: 600,
-      minWidth: 600, minHeight: 480, dragDropEnabled: false, visible: true, focus: true, theme,
-      backgroundColor: theme === 'dark' ? '#212121' : '#ffffff'
+      minWidth: 600, minHeight: 480, dragDropEnabled: false, visible: true, focus: true, parent: 'quick-commands', alwaysOnTop: false, ...appearance
     });
     await new Promise<void>((resolve, reject) => {
       void view.once('tauri://created', () => resolve()).catch(reject);
@@ -169,6 +237,9 @@ export function openQuickCommandEditorWindow(commandId?: string): Promise<void> 
 
 export const windowApi = {
   openQuickCommands: openQuickCommandsWindow,
+  closeQuickCommands: closeQuickCommandsWindow,
+  recoverQuickCommandsModal,
+  onQuickCommandsClose: onQuickCommandsWindowClose,
   openQuickCommandEditor: openQuickCommandEditorWindow,
   show: async () => { await getCurrentWindow().show(); await getCurrentWindow().setFocus(); },
   onCloseBlocked: (listener: () => void) => listen('app://close-blocked', listener),

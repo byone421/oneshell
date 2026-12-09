@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import type { TerminalTab } from '@/domain/entities/terminal';
+import { isDarkTheme, themes, terminalThemeOptions, type Theme, type TerminalThemeId } from '@/presentation/themes';
+import { useTheme } from '@/presentation/use-theme';
+import { useTerminalTheme } from '@/presentation/use-terminal-theme';
 import type { ServerFormValues } from '@/application/dto/server-form';
 import { useServerStore } from '@/presentation/stores/server-store';
 import { ConnectionHistoryView } from '@/presentation/components/ConnectionHistoryView';
@@ -32,14 +35,16 @@ import { snapshotSftpWorkspace, restoreSftpWorkspace } from '@/presentation/stor
 import appIcon from '@/assets/app-icon.png';
 
 type ActiveView = 'home' | 'servers' | 'history' | 'settings';
-type Theme = 'light' | 'dark';
-
 const maxArrangedTerminals = 8;
 const terminalArrangements = [
   ['vertical', '垂直排列'], ['horizontal', '水平排列'], ['grid', '网格排列'], ['single', '恢复单窗口']
 ] as const satisfies ReadonlyArray<readonly [TerminalArrangement, string]>;
 
 const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: '', authType: 'password', groupId: null, remark: '' };
+const themeLabels: Record<Theme, string> = {
+  light: '浅色', dark: '暗色', midnight: '午夜', forest: '森林',
+  violet: '紫雾', amber: '暖金', sage: '护眼绿', rose: '柔粉', clay: '暖褐'
+};
 
 function serverFormValues(server: Server): ServerFormValues {
   return {
@@ -64,7 +69,8 @@ function MainApp() {
   const [draggedGroup, setDraggedGroup] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
   const [reordering, setReordering] = useState(false);
-  const [theme, setTheme] = useState<Theme>(() => localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light');
+  const [theme, setTheme] = useTheme();
+  const [terminalTheme, setTerminalTheme] = useTerminalTheme();
   const [showTabNumbers, setShowTabNumbers] = useState(() => localStorage.getItem('oneshell-show-tab-numbers') === 'true');
   const [tabMenu, setTabMenu] = useState<{ tabId: string; x: number; y: number; trigger: HTMLButtonElement | null; openLeft: boolean } | null>(null);
   const [localTerminalMenu, setLocalTerminalMenu] = useState<{ left: number; top: number; trigger: HTMLButtonElement } | null>(null);
@@ -78,6 +84,12 @@ function MainApp() {
   const [sshError, setSshError] = useState<string | null>(null);
   const [closeBlocked, setCloseBlocked] = useState(false);
   const reportWindowError = useCallback((error: unknown) => setSshError(errorMessage(error)), []);
+  useEffect(() => {
+    void windowApi.recoverQuickCommandsModal().catch(reportWindowError);
+  }, [reportWindowError]);
+  useEffect(() => {
+    if (isDesktop()) void windowApi.recoverQuickCommandsModal().catch(reportWindowError);
+  }, [reportWindowError]);
   useEffect(() => {
     if (!isDesktop()) return;
     let disposed = false;
@@ -189,9 +201,7 @@ function MainApp() {
     void useSshStore.getState().quickConnect(server.id, server.name);
   };
 
-  useEffect(() => {
-    localStorage.setItem('oneshell-theme', theme);
-  }, [theme]);
+  useEffect(() => { localStorage.setItem('oneshell-theme', theme); }, [theme]);
   useEffect(() => {
     localStorage.setItem('oneshell-show-tab-numbers', String(showTabNumbers));
   }, [showTabNumbers]);
@@ -300,7 +310,7 @@ function MainApp() {
     <header className="topbar" data-tauri-drag-region>
       <div className="brand"><img className="brand-mark" src={appIcon} alt="" width={21} height={21} /><span>OneShell</span></div>
       <div className="topbar-spacer" />
-      <button className="icon-button theme-toggle" title={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} aria-label={theme === 'dark' ? t('切换为浅色主题') : t('切换为暗色主题')} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}</button>
+      <button className="icon-button theme-toggle" title={isDarkTheme(theme) ? t('切换为浅色主题') : t('切换为暗色主题')} aria-label={isDarkTheme(theme) ? t('切换为浅色主题') : t('切换为暗色主题')} onClick={() => setTheme(isDarkTheme(theme) ? 'light' : 'dark')}>{isDarkTheme(theme) ? <Sun size={16} /> : <Moon size={16} />}</button>
       <button className="icon-button top-settings" title={t('设置')} aria-label={t('设置')} onClick={() => setActiveView('settings')}><Settings size={16} /></button>
       <WindowControls onError={reportWindowError} />
     </header>
@@ -339,7 +349,7 @@ function MainApp() {
 
         {!collapsed && <div className="server-navigation">
           {favorites.length > 0 && <section className="server-section"><div className="section-title"><span>{t('收藏')}</span></div>{servers.filter((server) => favorites.includes(server.id)).map((server) => <ServerRow key={`favorite-${server.id}`} server={server} selected={selectedId === server.id} favorite onSelect={() => chooseServer(server.id)} onOpenMenu={openServerMenu} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}</section>}
-          <section className="server-section"><div className="section-title"><span>{t('服务器分组')}</span><span className="demo-label">{isDesktop() ? t('本地配置') : t('演示')}</span></div>{[...groups, { id: null, name: t('未分组'), color: '#9ca3af' }].map((group) => {
+          <section className="server-section"><div className="section-title"><span>{t('服务器分组')}</span></div>{[...groups, { id: null, name: t('未分组'), color: '#9ca3af' }].map((group) => {
             const groupServers = filtered.filter((server) => server.groupId === group.id);
             const isCollapsed = collapsedGroups.includes(group.id ?? 'ungrouped');
             return <div className="group" key={group.id ?? 'ungrouped'}>
@@ -362,7 +372,6 @@ function MainApp() {
       <main className="workspace">
         <div className="tabbar">
           <button className={`connection-tab home-tab ${activeView === 'home' ? 'active' : ''}`} onClick={() => setActiveView('home')}><House size={14} />{t('概览')}</button>
-          {selectedId !== null && <button className={`connection-tab ${activeView === 'servers' && activeId === null ? 'active' : ''}`} onClick={() => { selectTab(null); setActiveView('servers'); }}>{t('服务器')}</button>}
           <div className="terminal-tabs" role="tablist" aria-label={t('终端标签')}>{tabs.map((tab, index) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id} onContextMenu={(event) => openTabMenu(event, tab.id)}>
             <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); if (tab.kind === 'local') setRightPanel(null); setActiveView('servers'); }}><Terminal size={14} /><span>{showTabNumbers && `${index + 1}: `}{tab.title}</span></button>
             <button title={t('只关闭此终端')} aria-label={`${t('关闭终端')} ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
@@ -421,7 +430,7 @@ function MainApp() {
           </div>
         </>}
 
-        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace servers={servers} selected={selected} visible={activeView === 'servers'} arrangement={arrangementOverLimit ? 'single' : terminalArrangement} showTabNumbers={showTabNumbers} onConfigure={() => selected ? openEdit(selected) : openCreate()} rightPanel={rightPanel} onTogglePanel={togglePanel} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} onThemeChange={setTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
+        <div className="monitor-layout"><SftpWorkspace open={activeView === 'servers' && rightPanel === 'sftp'} sessionId={activeSessionId} serverName={activeServerName} servers={servers} onClose={() => setRightPanel(null)}><TerminalWorkspace theme={theme} terminalTheme={terminalTheme} servers={servers} selected={selected} visible={activeView === 'servers'} arrangement={arrangementOverLimit ? 'single' : terminalArrangement} showTabNumbers={showTabNumbers} onConfigure={() => selected ? openEdit(selected) : openCreate()} rightPanel={rightPanel} onTogglePanel={togglePanel} />{activeView === 'home' && <HomeView onCreate={openCreate} onConnect={quickConnect} onSelect={chooseServer} onSearch={focusServerSearch} onHistory={() => setActiveView('history')} onSettings={() => setActiveView('settings')} />}{activeView === 'history' && <ConnectionHistoryView servers={servers} onConnect={quickConnect} />}{activeView === 'settings' && <SettingsView theme={theme} terminalTheme={terminalTheme} onThemeChange={setTheme} onTerminalThemeChange={setTerminalTheme} language={language} onLanguageChange={setLanguage} />}</SftpWorkspace>{activeView === 'servers' && rightPanel === 'monitor' && <MonitorPanel key={activeSessionId} sessionId={activeSessionId} serverName={activeServerName} onClose={() => setRightPanel(null)} onDetach={async () => {
           if (!activeSessionId) return;
           await openMonitorWindow(activeSessionId, activeServerName, t('服务器监控'));
           setRightPanel(null);
@@ -430,7 +439,7 @@ function MainApp() {
           await openServicesWindow(activeSessionId, activeServerName, t('服务管理'));
           setRightPanel(null);
         }} />}</div>
-        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.3.0</span></footer>
+        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.4.0</span></footer>
       </main>
 
     </div>
@@ -468,13 +477,14 @@ function ServerRow({ server, selected, favorite, onSelect, onOpenMenu, onToggleF
   </div>;
 }
 
-function SettingsView({ theme, onThemeChange, language, onLanguageChange }: { theme: Theme; onThemeChange: (theme: Theme) => void; language: 'zh-CN' | 'en-US'; onLanguageChange: (language: 'zh-CN' | 'en-US') => void }) {
+function SettingsView({ theme, terminalTheme, onThemeChange, onTerminalThemeChange, language, onLanguageChange }: { theme: Theme; terminalTheme: TerminalThemeId; onThemeChange: (theme: Theme) => void; onTerminalThemeChange: (theme: TerminalThemeId) => void; language: 'zh-CN' | 'en-US'; onLanguageChange: (language: 'zh-CN' | 'en-US') => void }) {
   const { t } = useI18n();
   const { position, setPosition } = useSftpSettings();
   return <div className="settings-view">
     <div className="settings-header"><span className="eyebrow">{t('应用')}</span><h1>{t('设置')}</h1><p>{t('管理 OneShell 工作区。')}</p></div>
     <div className="settings-section"><div><h3>{t('语言')}</h3><p>{t('选择界面显示语言。')}</p></div><div className="sftp-settings-control"><select aria-label={t('语言')} value={language} onChange={(event) => onLanguageChange(event.target.value as 'zh-CN' | 'en-US')}><option value="zh-CN">{t('中文')}</option><option value="en-US">English</option></select></div></div>
-    <div className="settings-section"><div><h3>{t('外观')}</h3><p>{t('选择工作区主题。')}</p></div><div className="theme-switch" role="group" aria-label={t('外观主题')}><button className={theme === 'light' ? 'selected' : ''} aria-pressed={theme === 'light'} onClick={() => onThemeChange('light')}><Sun size={14} /><span>{t('浅色')}</span></button><button className={theme === 'dark' ? 'selected' : ''} aria-pressed={theme === 'dark'} onClick={() => onThemeChange('dark')}><Moon size={14} /><span>{t('暗色')}</span></button></div></div>
+    <div className="settings-section"><div><h3>{t('外观')}</h3><p>{t('选择工作区主题。')}</p></div><div className="sftp-settings-control"><select aria-label={t('外观主题')} value={theme} onChange={(event) => onThemeChange(event.target.value as Theme)}>{themes.map((preset) => <option key={preset} value={preset}>{t(themeLabels[preset])}</option>)}</select></div></div>
+    <div className="settings-section"><div><h3>{t('终端配色')}</h3><p>{t('选择终端颜色；跟随应用时使用工作区主题对应的终端配色。')}</p></div><div className="sftp-settings-control"><select aria-label={t('终端配色')} value={terminalTheme} onChange={(event) => onTerminalThemeChange(event.target.value as TerminalThemeId)}><optgroup label={t('跟随应用')}><option value="follow-app">{t('跟随应用')}</option></optgroup><optgroup label={t('经典')}><option value="classic-light">{t('经典浅色')}</option><option value="classic-dark">{t('经典暗色')}</option></optgroup><optgroup label={t('彩色预设')}>{terminalThemeOptions.slice(3).map((preset) => <option key={preset} value={preset}>{preset === 'solarized-dark' ? 'Solarized Dark' : preset[0].toUpperCase() + preset.slice(1)}</option>)}</optgroup></select></div></div>
     <div className="settings-section"><div><h3>{t('SFTP 默认打开位置')}</h3><p>{t('选择文件管理打开在右侧、下方或独立窗口。')}</p></div><div className="sftp-settings-control"><select aria-label={t('SFTP 默认打开位置')} value={position} onChange={(event) => setPosition(event.target.value as SftpPosition)}><option value="right">{t('右侧')}</option><option value="bottom">{t('下方')}</option><option value="window">{t('新窗口')}</option></select></div></div>
     <QuickCommandSettings />
     <GroupSettings />

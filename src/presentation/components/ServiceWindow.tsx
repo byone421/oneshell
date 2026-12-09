@@ -5,6 +5,7 @@ import { useSshStore } from '@/presentation/stores/ssh-store';
 import { useServerStore } from '@/presentation/stores/server-store';
 import { ServicePanel } from './ServicePanel';
 import { useI18n } from '@/presentation/i18n';
+import { useTheme } from '@/presentation/use-theme';
 
 export function ServiceWindow({ sessionId }: { sessionId: string }) {
   const { t } = useI18n();
@@ -12,7 +13,7 @@ export function ServiceWindow({ sessionId }: { sessionId: string }) {
   const server = useServerStore((state) => state.servers.find((item) => item.id === session?.serverId));
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [theme, setTheme] = useState(() => localStorage.getItem('oneshell-theme') === 'dark' ? 'dark' : 'light');
+  const [theme] = useTheme();
   const shown = useRef(false);
   const showing = useRef(false);
 
@@ -38,12 +39,6 @@ export function ServiceWindow({ sessionId }: { sessionId: string }) {
       setError(errorMessage(reason));
     }).finally(() => { showing.current = false; });
   }, [ready, error]);
-
-  useEffect(() => {
-    const syncTheme = (event: StorageEvent) => { if (event.key === 'oneshell-theme') setTheme(event.newValue === 'dark' ? 'dark' : 'light'); };
-    window.addEventListener('storage', syncTheme);
-    return () => window.removeEventListener('storage', syncTheme);
-  }, []);
 
   return <main className="service-window-shell" data-theme={theme}>
     {error ? <section className="service-window-state" role="alert"><strong>{t('无法打开服务管理')}</strong><p>{t(error)}</p><button className="secondary-button" onClick={() => void windowApi.close()}>{t('关闭窗口')}</button></section>

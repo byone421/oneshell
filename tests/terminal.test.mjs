@@ -7,10 +7,41 @@ import { setTimeout as delay } from 'node:timers/promises';
 const { outputFiles } = await build({
   stdin: { contents: `export { createTerminalInput } from './src/application/use-cases/terminal';
     export { useTerminalStore } from './src/presentation/stores/terminal-store';
+    export { readTerminalTheme, resolveTerminalTheme, terminalThemeOptions } from './src/presentation/themes';
     export { terminalShortcut } from './src/presentation/terminal-shortcuts';`, resolveDir: resolve('.'), loader: 'ts' },
   bundle: true, write: false, format: 'esm', platform: 'node', alias: { '@': resolve('src') }
 });
-const { createTerminalInput, useTerminalStore, terminalShortcut } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+const { createTerminalInput, useTerminalStore, readTerminalTheme, resolveTerminalTheme, terminalThemeOptions, terminalShortcut } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].text).toString('base64')}`);
+
+test('terminal palettes define all ANSI colors and follow the selected app theme', () => {
+  const ansiKeys = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+  assert.deepEqual(terminalThemeOptions, ['follow-app', 'classic-light', 'classic-dark', 'dracula', 'nord', 'solarized-dark', 'monokai']);
+  for (const option of terminalThemeOptions) {
+    for (const applicationTheme of ['light', 'dark', 'midnight', 'forest', 'violet', 'amber', 'sage', 'rose', 'clay']) {
+      const palette = resolveTerminalTheme(option, applicationTheme);
+      assert.equal(ansiKeys.every((key) => typeof palette[key] === 'string'), true, `${option} provides all ANSI colors`);
+    }
+  }
+  assert.equal(resolveTerminalTheme('follow-app', 'light').background, '#ffffff');
+  assert.equal(resolveTerminalTheme('follow-app', 'forest').background, '#14231d');
+  assert.equal(resolveTerminalTheme('follow-app', 'clay').background, '#27211b');
+});
+
+test('terminal theme preference defaults to app and restores valid saved presets', () => {
+  const originalStorage = globalThis.localStorage;
+  const values = new Map();
+  globalThis.localStorage = { getItem: (key) => values.get(key) ?? null };
+  try {
+    assert.equal(readTerminalTheme(), 'follow-app');
+    values.set('oneshell-terminal-theme', 'nord');
+    assert.equal(readTerminalTheme(), 'nord');
+    values.set('oneshell-terminal-theme', 'unknown');
+    assert.equal(readTerminalTheme(), 'follow-app');
+  } finally {
+    if (originalStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = originalStorage;
+  }
+});
 
 test('terminal input preserves raw UTF-8, chunks paste and serializes pending writes', async () => {
   const packets = [];

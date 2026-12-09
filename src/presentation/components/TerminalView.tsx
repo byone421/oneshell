@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -7,6 +7,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { Activity, ChevronDown, ChevronUp, Eye, EyeOff, FolderTree, Monitor, Unplug } from 'lucide-react';
 import '@xterm/xterm/css/xterm.css';
 import type { TerminalTab } from '@/domain/entities/terminal';
+import { resolveTerminalTheme, type Theme, type TerminalThemeId } from '@/presentation/themes';
 import { createTerminalInput, createTerminalUseCases } from '@/application/use-cases/terminal';
 import { terminalGateway } from '@/infrastructure/api/terminal-api';
 import { errorMessage } from '@/infrastructure/api/ssh-api';
@@ -18,11 +19,12 @@ import { windowApi } from '@/infrastructure/api/window-api';
 import { renderQuickCommand } from '@/application/use-cases/quick-commands';
 
 const useCases = createTerminalUseCases(terminalGateway);
-export function TerminalView({ tab, number, active, visible = active, fillRow = false, onActivate, rightPanel, onTogglePanel }: {
-  tab: TerminalTab; number?: number; active: boolean; visible?: boolean; fillRow?: boolean; onActivate?: () => void;
+export function TerminalView({ tab, theme, terminalTheme, number, active, visible = active, fillRow = false, onActivate, rightPanel, onTogglePanel }: {
+  tab: TerminalTab; theme: Theme; terminalTheme: TerminalThemeId; number?: number; active: boolean; visible?: boolean; fillRow?: boolean; onActivate?: () => void;
   rightPanel: 'sftp' | 'monitor' | 'services' | null; onTogglePanel: (panel: 'sftp' | 'monitor' | 'services') => void;
 }) {
   const { t } = useI18n();
+  const terminalPalette = resolveTerminalTheme(terminalTheme, theme);
   const section = useRef<HTMLElement>(null);
   const element = useRef<HTMLDivElement>(null);
   const runtime = useRef<{ terminal: Terminal; fit: () => void; search: SearchAddon; sendCommand: (command: string) => boolean } | null>(null);
@@ -74,7 +76,7 @@ export function TerminalView({ tab, number, active, visible = active, fillRow = 
     const info = { sessionId: tab.sessionId, channelId: crypto.randomUUID(), ...(tab.kind === 'local' ? { localShell: tab.localShell ?? 'default' } : {}) };
     const terminal = new Terminal({
       cursorBlink: true, fontSize: 14, fontFamily: 'Cascadia Code, Consolas, Menlo, monospace', scrollback: 5000,
-      allowProposedApi: true, theme: { background: '#171b22', foreground: '#dbe2ec', cursor: '#e4e9f1', selectionBackground: '#44516c' }
+      allowProposedApi: true, theme: terminalPalette
     });
     const fitAddon = new FitAddon();
     const search = new SearchAddon();
@@ -136,6 +138,10 @@ export function TerminalView({ tab, number, active, visible = active, fillRow = 
   }, [tab.sessionId, tab.kind, tab.localShell, generation]);
 
   useEffect(() => {
+    if (runtime.current) runtime.current.terminal.options.theme = terminalPalette;
+  }, [theme, terminalTheme]);
+
+  useEffect(() => {
     if (!active) return;
     const frame = requestAnimationFrame(() => {
       runtime.current?.fit();
@@ -180,6 +186,7 @@ export function TerminalView({ tab, number, active, visible = active, fillRow = 
     if (!active && !(event.target instanceof Element && event.target.closest('[data-terminal-panel]'))) onActivate?.();
   };
   return <section ref={section} className={`terminal-view${fillRow ? ' fill-row' : ''}`} hidden={!visible} aria-label={`${tab.title} ${t('终端')}`}
+    style={{ '--terminal-background': terminalPalette.background, '--terminal-foreground': terminalPalette.foreground } as CSSProperties}
     onFocus={activate} onPointerDownCapture={activate}>
     {onActivate && <div className="terminal-pane-heading">
       <button className="terminal-pane-title" type="button" title={tab.title} aria-pressed={active}

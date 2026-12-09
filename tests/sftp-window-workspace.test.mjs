@@ -20,17 +20,25 @@ async function transport() {
           }
         ` : path.endsWith('/webviewWindow') ? `
           const windows = new Map();
+          const main = { label: 'main', enabled: true, async isEnabled() { return this.enabled; }, async setEnabled(enabled) { this.enabled = enabled; } };
+          windows.set('main', main);
+          globalThis.windowTestWindows = windows;
           export class WebviewWindow {
             constructor(label, options) {
               this.label = label; this.options = options; this.visible = options.visible;
+              this.enabled = true; this.alwaysOnTop = options.alwaysOnTop ?? false;
               this.calls = []; windows.set(label, this); globalThis.createdSftpWindow = this;
             }
             static async getByLabel(label) { return windows.get(label) ?? null; }
             async once(event, listener) { if (event === 'tauri://created') queueMicrotask(listener); }
             async isVisible() { return this.visible; }
+            async isEnabled() { return this.enabled; }
+            async setEnabled(enabled) { this.enabled = enabled; }
+            async setAlwaysOnTop(alwaysOnTop) { this.alwaysOnTop = alwaysOnTop; }
             async show() { this.visible = true; this.calls.push('show'); }
             async setFocus() { this.calls.push('focus'); }
           }
+          export async function getAllWebviewWindows() { return [...windows.values()]; }
         ` : `
           export const getCurrentWindow = () => ({ label: 'sftp-test', onCloseRequested: (listener) => {
             globalThis.windowCloseTest = async () => {
@@ -132,4 +140,34 @@ test('native close waits for preparation and does not destroy a blocked window',
   ready(true); await close;
   assert.equal(globalThis.windowDestroyed, true);
   cleanup(); delete globalThis.windowDestroyed;
+});
+
+test('quick command window is owned by main and restores other window input when it closes', async () => {
+  const api = await transport();
+  const previousStorage = globalThis.localStorage;
+  const values = new Map();
+  globalThis.localStorage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key)
+  };
+  try {
+    await api.windowApi.openQuickCommands('use', 'server-1');
+    const main = globalThis.windowTestWindows.get('main');
+    const quickCommands = globalThis.createdSftpWindow;
+    assert.equal(quickCommands.options.parent, 'main');
+    assert.equal(quickCommands.alwaysOnTop, false);
+    assert.equal(quickCommands.enabled, true);
+    assert.equal(main.enabled, false);
+    await api.windowApi.closeQuickCommands();
+    assert.equal(main.enabled, true);
+    assert.equal(quickCommands.alwaysOnTop, false);
+    assert.equal(globalThis.windowDestroyed, true);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+    delete globalThis.createdSftpWindow;
+    delete globalThis.windowTestWindows;
+    delete globalThis.windowDestroyed;
+  }
 });
