@@ -11,6 +11,7 @@ import { nextFileSort, sortFiles, type FileSortColumn } from './file-sort';
 import { FileSortButton } from './FileSortButton';
 import { DirectoryTabs } from './DirectoryTabs';
 import { useI18n } from '@/presentation/i18n';
+import { clipboard } from '@/presentation/clipboard';
 export const localDragType = 'application/x-oneshell-local-paths';
 
 type LocalAction =
@@ -165,7 +166,7 @@ export function LocalFileBrowser({ sessionId, initialPath, canUpload, onUpload, 
     {menu && !locked && createPortal(<div className="sftp-context local-context" role="menu" style={{ left: menu.x, top: menu.y }} onClick={(event) => event.stopPropagation()}>
       {menu.file.kind === 'directory' && <button role="menuitem" disabled={locked} onClick={() => newTab(menu.file.path)}><Folder size={14} />{t('在新页签打开')}</button>}
       <button role="menuitem" disabled={!canUpload || loading || busy} onClick={() => { setMenu(null); onUpload([menu.file.path]); }}><Upload size={14} />{t('上传')}</button>
-      <button role="menuitem" onClick={() => { setMenu(null); void navigator.clipboard.writeText(menu.file.path).catch((error: unknown) => setNotice(errorMessage(error))); }}><Copy size={14} />{t('复制路径')}</button>
+      <button role="menuitem" onClick={() => { setMenu(null); void clipboard.writeText(menu.file.path).catch((error: unknown) => setNotice(errorMessage(error))); }}><Copy size={14} />{t('复制路径')}</button>
       <button role="menuitem" disabled={busy || menu.file.kind !== 'file'} onClick={() => void read(menu.file)}><Pencil size={14} />{t('内置编辑')}</button>
       <button role="menuitem" disabled={busy || menu.file.kind !== 'file'} onClick={() => { setMenu(null); void uploads.localOpen(menu.file.path).catch((error: unknown) => setNotice(errorMessage(error))); }}><File size={14} />{t('系统编辑')}</button>
       <button role="menuitem" disabled={busy} onClick={() => openAction({ kind: 'rename', file: menu.file })}><Pencil size={14} />{t('重命名')}</button>

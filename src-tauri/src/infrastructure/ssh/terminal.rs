@@ -142,6 +142,11 @@ impl Terminals for TerminalManager {
                 }
             });
             let (mut read, channel) = opener.await.map_err(|_| SshError::TerminalError)??;
+            if session.forward_agent.load(std::sync::atomic::Ordering::Acquire) {
+                channel.channel().agent_forward(true).await.map_err(|_| SshError::TerminalError)?;
+                let mut early_agent = Vec::new();
+                wait_reply(&mut read, &mut early_agent).await?;
+            }
             channel
                 .channel()
                 .request_pty(true, "xterm-256color", size.cols, size.rows, 0, 0, &[])

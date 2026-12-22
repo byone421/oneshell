@@ -6,10 +6,12 @@ import { useRemoteDirectoryStore } from './remote-directory-store';
 
 interface WorkspaceSnapshot { local?: DirectoryWorkspace<LocalListing>; remote?: DirectoryWorkspace<DirectoryListing> }
 export function snapshotSftpWorkspace(sessionId: string): string {
-  return JSON.stringify({ local: useLocalStore.getState().workspaces[sessionId], remote: useRemoteDirectoryStore.getState().workspaces[sessionId] });
+  const snapshot = JSON.stringify({ local: useLocalStore.getState().workspaces[sessionId], remote: useRemoteDirectoryStore.getState().workspaces[sessionId] });
+  return snapshot;
 }
 export function restoreSftpWorkspace(sessionId: string, snapshot: string) {
-  const value: WorkspaceSnapshot = JSON.parse(snapshot);
+  let value: WorkspaceSnapshot;
+  try { value = JSON.parse(snapshot) as WorkspaceSnapshot; } catch { return; }
   if (value.local) useLocalStore.getState().restore(sessionId, value.local);
   if (value.remote) useRemoteDirectoryStore.getState().restore(sessionId, value.remote);
 }

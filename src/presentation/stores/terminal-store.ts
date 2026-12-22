@@ -9,6 +9,8 @@ interface TerminalState {
   select: (id: string | null) => void;
   rename: (id: string, title: string) => void;
   remove: (id: string) => void;
+  replaceSession: (tabId: string, sessionId: string) => void;
+  replaceDisconnectedSession: (sessionId: string, serverId: string, title: string) => string | null;
   next: () => void;
 }
 export const useTerminalStore = create<TerminalState>((set, get) => ({
@@ -28,7 +30,17 @@ export const useTerminalStore = create<TerminalState>((set, get) => ({
   remove: (id) => set((s) => {
     const index = s.tabs.findIndex((tab) => tab.id === id);
     const tabs = s.tabs.filter((tab) => tab.id !== id);
-    return { tabs, activeId: s.activeId === id ? tabs[Math.min(index, tabs.length - 1)]?.id ?? null : s.activeId };
+    const activeId = s.activeId === id ? tabs[Math.min(index, tabs.length - 1)]?.id ?? null : s.activeId;
+    return { tabs, activeId };
   }),
+  replaceSession: (tabId, sessionId) => set((s) => ({ tabs: s.tabs.map((tab) => tab.id === tabId ? { ...tab, sessionId } : tab) })),
+  replaceDisconnectedSession: (sessionId, serverId, title) => {
+    const state = get();
+    const tab = state.tabs.find((item) => item.kind === 'ssh' && item.serverId === serverId);
+    if (!tab) return null;
+    state.replaceSession(tab.id, sessionId);
+    state.rename(tab.id, title);
+    return tab.id;
+  },
   next: () => set((s) => ({ activeId: s.tabs.length ? s.tabs[(s.tabs.findIndex((tab) => tab.id === s.activeId) + 1) % s.tabs.length].id : null }))
 }));

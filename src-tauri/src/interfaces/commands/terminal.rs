@@ -8,6 +8,15 @@ use crate::{
 use std::sync::Arc;
 use tauri::{ipc::Channel, State};
 
+#[tauri::command]
+pub async fn terminal_export_text(
+    app: State<'_, crate::application::use_cases::terminal::TextFileExportApplication>,
+    file_name: String,
+    contents: String,
+) -> Result<bool> {
+    app.save(&file_name, contents).await
+}
+
 struct Output(Channel<TerminalPacket>);
 impl TerminalOutput for Output {
     fn send(&self, packet: TerminalPacket) -> Result<()> {

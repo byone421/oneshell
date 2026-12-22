@@ -21,3 +21,12 @@ pub async fn services_act(
 ) -> Result<()> {
     app.act(&session_id, &action, &service).await
 }
+
+#[tauri::command]
+pub async fn services_logs(
+    app: State<'_, ServicesApplication>,
+    session_id: String,
+    service: String,
+) -> Result<String> {
+    app.logs(&session_id, &service).await
+}

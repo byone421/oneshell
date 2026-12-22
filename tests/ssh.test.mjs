@@ -47,6 +47,24 @@ test('use cases pass exact session IDs and host confirmation decisions', async (
   assert.deepEqual(calls, [['connect', 'server-a', 'session-a'], ['connect', 'server-a', 'session-b'], ['confirmHost', 'session-a', false], ['disconnect', 'session-b']]);
 });
 
+test('disconnect reports whether the SSH disconnect succeeded', async () => {
+  const original = { disconnect: sshGateway.disconnect, getStatus: sshGateway.getStatus };
+  const session = { sessionId: 'disconnect-test', serverId: 'server', revision: 2, status: 'disconnected', connectedAt: 1, lastActivityAt: 1, hostKey: null, error: null };
+  try {
+    sshGateway.disconnect = async () => {};
+    sshGateway.getStatus = async () => session;
+    assert.equal(await useSshStore.getState().disconnect(session.sessionId), true);
+    assert.equal(useSshStore.getState().sessions[session.sessionId].status, 'disconnected');
+    sshGateway.getStatus = async () => { throw new Error('status unavailable'); };
+    assert.equal(await useSshStore.getState().disconnect(session.sessionId), true);
+    sshGateway.disconnect = async () => { throw new Error('disconnect failed'); };
+    assert.equal(await useSshStore.getState().disconnect(session.sessionId), false);
+    assert.equal(useSshStore.getState().error, 'disconnect failed');
+  } finally {
+    Object.assign(sshGateway, original);
+  }
+});
+
 test('late events cannot reopen a disconnected session or overwrite newer state', () => {
   useSshStore.setState({ sessions: {} });
   const base = { sessionId: 'a', serverId: 'server', revision: 2, status: 'verifyingHost', connectedAt: null, lastActivityAt: 0, hostKey: null, error: null };

@@ -4,7 +4,7 @@
 
 中文 | [English](README.en.md)
 
-OneShell 将服务器管理、SSH 终端、SFTP 文件传输和服务器监控放在同一个工作区，基于 Tauri 2、Rust、React 和 TypeScript 构建。当前版本为 **v0.4.0**，支持中文 / 英文界面、多种工作区主题和终端配色。
+OneShell 将服务器管理、SSH 终端、SFTP 文件传输和服务器监控放在同一个工作区，基于 Tauri 2、Rust、React 和 TypeScript 构建。当前版本为 **v0.5.0**，支持中文 / 英文界面、多种工作区主题和终端配色。
 
 ![OneShell 中文主页](docs/home.png)
 
@@ -28,6 +28,7 @@ OneShell 将服务器管理、SSH 终端、SFTP 文件传输和服务器监控�
 | 平台 | 运行要求 | 构建方式 |
 | --- | --- | --- |
 | Windows x64 | Windows 10 / 11，Microsoft Edge WebView2 Runtime | 可直接运行 `OneShell.exe`，也可构建 NSIS 安装包 |
+| Windows ARM64 | Windows ARM64，Microsoft Edge WebView2 Runtime | ARM64 NSIS 安装包 |
 | macOS Apple Silicon | macOS 12.3 或更高版本 | 原生 arm64 DMG 构建配置 |
 | macOS Intel | macOS 12.3 或更高版本 | 原生 x64 DMG 构建配置 |
 
@@ -71,6 +72,9 @@ npm run dev
 # Windows x64：NSIS 安装包
 npm run package:windows
 
+# Windows ARM64：NSIS 安装包
+npm run package:windows:arm64
+
 # macOS：Apple Silicon
 rustup target add aarch64-apple-darwin
 npm run package:mac:arm64
@@ -80,10 +84,13 @@ rustup target add x86_64-apple-darwin
 npm run package:mac:x64
 ```
 
+Windows ARM64 构建需要 Visual Studio 的 ARM64 C++ 工具链。GitHub Actions 会在 x64 runner 上使用 `amd64_arm64` MSVC 交叉编译配置。
+
 | 产物 | 默认路径 |
 | --- | --- |
 | Windows 可执行文件 | `src-tauri/target/x86_64-pc-windows-msvc/release/OneShell.exe` |
 | Windows 安装包 | `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/` |
+| Windows ARM64 安装包 | `src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/` |
 | Apple Silicon DMG | `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/` |
 | Intel DMG | `src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/` |
 

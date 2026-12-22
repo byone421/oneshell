@@ -69,6 +69,8 @@ fn options(port: u16) -> SshConnectionOptions {
         private_key_path: None,
         passphrase_ref: None,
         connect_timeout: Duration::from_millis(100),
+        ssh_options: SshAdvancedOptions::default(),
+        proxy_jump: None,
     }
 }
 

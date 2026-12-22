@@ -4,7 +4,7 @@ import type { ServerFormValues } from '@/application/dto/server-form';
 import { createServerService } from '@/application/services/server-service';
 import { createGroupUseCases } from '@/application/use-cases/server-groups';
 import { groupRepository } from '@/infrastructure/api/group-api';
-import { isDesktop, listServers, saveServer, deleteServer, errorMessage } from '@/infrastructure/api/ssh-api';
+import { isDesktop, listServers, saveServer, deleteServer, reorderServers, errorMessage } from '@/infrastructure/api/ssh-api';
 
 const now = new Date().toISOString();
 
@@ -27,7 +27,8 @@ interface ServerState {
   add: (values: ServerFormValues) => Promise<void>;
   update: (id: string, values: ServerFormValues) => Promise<void>;
   remove: (id: string) => Promise<void>;
-  select: (id: string) => void;
+  reorder: (ids: string[]) => Promise<void>;
+  select: (id: string | null) => void;
 }
 
 const service = createServerService();
@@ -60,13 +61,22 @@ export const useServerStore = create<ServerState>((set, get) => ({
   reorderGroups: async (ids) => { set({ groups: await groupUseCases.reorder(ids) }); },
   add: async (values) => {
     let server = service.create(values);
+    const groupServers = get().servers.filter((item) => item.groupId === server.groupId);
+    server = { ...server, sortOrder: Math.max(-1, ...groupServers.map((item) => item.sortOrder)) + 1 };
     if (isDesktop()) server = await saveServer(server, values);
     set((state) => ({ servers: [...state.servers, server], error: null }));
   },
   update: async (id, values) => {
     const previous = get().servers.find((server) => server.id === id);
     if (!previous) throw new Error('服务器不存在');
-    let server = { ...previous, ...service.update(id, values), createdAt: previous.createdAt };
+    const changedGroup = previous.groupId !== values.groupId;
+    const nextGroupServers = get().servers.filter((item) => item.id !== id && item.groupId === values.groupId);
+    let server = {
+      ...previous,
+      ...service.update(id, values),
+      sortOrder: changedGroup ? Math.max(-1, ...nextGroupServers.map((item) => item.sortOrder)) + 1 : previous.sortOrder,
+      createdAt: previous.createdAt
+    };
     if (isDesktop()) server = await saveServer(server, values);
     set((state) => ({ servers: state.servers.map((s) => s.id === id ? server : s), error: null }));
   },
@@ -75,6 +85,16 @@ export const useServerStore = create<ServerState>((set, get) => ({
       if (isDesktop()) await deleteServer(id);
       set((state) => ({ servers: state.servers.filter((server) => server.id !== id), selectedId: state.selectedId === id ? null : state.selectedId, error: null }));
     } catch (e) { set({ error: errorMessage(e) }); }
+  },
+  reorder: async (ids) => {
+    if (isDesktop()) {
+      set({ servers: await reorderServers(ids), error: null });
+      return;
+    }
+    set((state) => {
+      const order = new Map(ids.map((id, index) => [id, index]));
+      return { servers: state.servers.map((server) => order.has(server.id) ? { ...server, sortOrder: order.get(server.id)! } : server), error: null };
+    });
   },
   select: (id) => set({ selectedId: id })
 }));

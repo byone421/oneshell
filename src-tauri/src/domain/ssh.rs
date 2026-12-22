@@ -57,6 +57,14 @@ pub enum SshError {
     DatabaseError,
     #[error("内部任务失败")]
     InternalError,
+    #[error("端口转发配置无效: {0}")]
+    ForwardInvalid(String),
+    #[error("端口转发失败")]
+    ForwardError,
+    #[error("ProxyCommand 启动失败")]
+    ProxyCommandError,
+    #[error("ProxyJump 跳板机链无效")]
+    ProxyJumpInvalid,
 }
 
 #[derive(Serialize)]
@@ -95,6 +103,10 @@ impl From<SshError> for PublicError {
             SshError::CredentialCleanupPending => "credentialCleanupPending",
             SshError::DatabaseError => "databaseError",
             SshError::InternalError => "internalError",
+            SshError::ForwardInvalid(_) => "forwardInvalid",
+            SshError::ForwardError => "forwardError",
+            SshError::ProxyCommandError => "proxyCommandError",
+            SshError::ProxyJumpInvalid => "proxyJumpInvalid",
         };
         let category = match &error {
             SshError::NetworkError => "NetworkError",
@@ -116,6 +128,8 @@ impl From<SshError> for PublicError {
             | SshError::CredentialUnavailable
             | SshError::CredentialCleanupPending => "CredentialError",
             SshError::InvalidInput(_) => "ValidationError",
+            SshError::ForwardInvalid(_) => "ValidationError",
+            SshError::ForwardError | SshError::ProxyCommandError | SshError::ProxyJumpInvalid => "NetworkError",
             _ => "InternalError",
         };
         Self {
@@ -134,6 +148,53 @@ pub enum AuthType {
     Password,
     PrivateKey,
 }
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyMode {
+    #[default]
+    Direct,
+    Jump,
+    Command,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum ForwardKind {
+    Local,
+    Remote,
+    Dynamic,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardSpec {
+    pub id: String,
+    pub kind: ForwardKind,
+    pub bind_address: String,
+    pub bind_port: u16,
+    pub destination_host: Option<String>,
+    pub destination_port: Option<u16>,
+    #[serde(default = "default_true")]
+    pub auto_start: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SshAdvancedOptions {
+    #[serde(default)]
+    pub proxy_mode: ProxyMode,
+    #[serde(default)]
+    pub proxy_jump_server_ids: Vec<String>,
+    pub proxy_command: Option<String>,
+    #[serde(default)]
+    pub forward_agent: bool,
+    pub ssh_config_alias: Option<String>,
+    #[serde(default)]
+    pub forwarding_profiles: Vec<ForwardSpec>,
+}
+
+fn default_true() -> bool { true }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -156,6 +217,8 @@ pub struct Server {
     pub sort_order: i32,
     pub created_at: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub ssh_options: SshAdvancedOptions,
 }
 
 impl Server {
@@ -215,6 +278,8 @@ pub struct SshConnectionOptions {
     pub private_key_path: Option<String>,
     pub passphrase_ref: Option<String>,
     pub connect_timeout: std::time::Duration,
+    pub ssh_options: SshAdvancedOptions,
+    pub proxy_jump: Option<Box<SshProxyJump>>,
 }
 
 impl From<Server> for SshConnectionOptions {
@@ -228,14 +293,23 @@ impl From<Server> for SshConnectionOptions {
             private_key_path: s.private_key_path,
             passphrase_ref: s.passphrase_ref,
             connect_timeout: std::time::Duration::from_secs(15),
+            ssh_options: s.ssh_options,
+            proxy_jump: None,
         }
     }
 }
 
 // Secrets deliberately have no Debug/Serialize implementation.
+#[derive(Clone)]
 pub struct SshSecrets {
     pub password: Option<Zeroizing<String>>,
     pub passphrase: Option<Zeroizing<String>>,
+}
+
+#[derive(Clone)]
+pub struct SshProxyJump {
+    pub options: SshConnectionOptions,
+    pub secrets: SshSecrets,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -259,6 +333,7 @@ pub trait ServerRepository: Send + Sync {
     async fn get(&self, id: &str) -> Result<Server>;
     async fn list(&self) -> Result<Vec<Server>>;
     async fn save(&self, server: &Server) -> Result<()>;
+    async fn reorder(&self, ids: Vec<String>) -> Result<Vec<Server>>;
     async fn delete(&self, id: &str) -> Result<()>;
     async fn queue_credential_cleanup(&self, reference: &str) -> Result<()>;
     async fn pending_credential_cleanup(&self) -> Result<Vec<String>>;
@@ -290,13 +365,51 @@ pub trait SshSessions: Send + Sync {
         options: SshConnectionOptions,
         secrets: SshSecrets,
     ) -> Result<SshSession>;
+    async fn test_connection(
+        &self,
+        options: SshConnectionOptions,
+        secrets: SshSecrets,
+    ) -> Result<bool>;
     async fn take_pending_host(&self, id: &str) -> Result<HostKey>;
     async fn fail(&self, id: &str, error: SshError);
     async fn disconnect(&self, id: &str) -> Result<()>;
     async fn get(&self, id: &str) -> Result<SshSession>;
     async fn list(&self) -> Vec<SshSession>;
     async fn shutdown(&self);
+    async fn forward_start(&self, session_id: &str, spec: ForwardSpec) -> Result<ForwardRuntime>;
+    async fn forward_stop(&self, session_id: &str, forward_id: &str) -> Result<()>;
+    async fn forward_list(&self, session_id: &str) -> Result<Vec<ForwardRuntime>>;
 }
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForwardRuntime {
+    pub id: String,
+    pub session_id: String,
+    pub kind: ForwardKind,
+    pub bind_address: String,
+    pub bind_port: u16,
+    pub destination_host: Option<String>,
+    pub destination_port: Option<u16>,
+    pub auto_start: bool,
+    pub status: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SshConfigImportResult {
+    pub servers: Vec<Server>,
+    pub warnings: Vec<String>,
+}
+
+#[async_trait]
+pub trait SshConfigStore: Send + Sync {
+    async fn import_default(&self) -> Result<SshConfigImportResult>;
+    async fn export_default(&self, servers: Vec<Server>) -> Result<()>;
+}
+
+#[async_trait]
 
 pub trait SshEvents: Send + Sync {
     fn emit(&self, event: &str, session: &SshSession);

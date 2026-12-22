@@ -29,6 +29,23 @@ pub struct SaveServer {
     pub delete_passphrase: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TestConnection {
+    pub server_id: Option<String>,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_type: AuthType,
+    pub private_key_path: Option<String>,
+    pub password: Option<String>,
+    pub passphrase: Option<String>,
+    pub use_saved_password: bool,
+    pub use_saved_passphrase: bool,
+    #[serde(default)]
+    pub ssh_options: SshAdvancedOptions,
+}
+
 impl SshApplication {
     pub fn new(
         servers: Arc<dyn ServerRepository>,
@@ -127,6 +144,125 @@ impl SshApplication {
         Ok(server)
     }
 
+    pub async fn reorder_servers(&self, ids: Vec<String>) -> Result<Vec<Server>> {
+        if ids.is_empty() || ids.iter().any(|id| id.is_empty()) {
+            return Err(SshError::InvalidInput("服务器排序参数无效".into()));
+        }
+        let unique: std::collections::HashSet<&String> = ids.iter().collect();
+        if unique.len() != ids.len() {
+            return Err(SshError::InvalidInput("服务器排序参数重复".into()));
+        }
+        let servers = self.servers.list().await?;
+        let selected: Vec<&Server> = ids.iter().filter_map(|id| servers.iter().find(|server| &server.id == id)).collect();
+        if selected.len() != ids.len() || selected.iter().any(|server| server.group_id != selected[0].group_id) {
+            return Err(SshError::InvalidInput("服务器必须属于同一分组".into()));
+        }
+        let group_id = selected[0].group_id.clone();
+        let group_ids: Vec<&String> = servers.iter().filter(|server| server.group_id == group_id).map(|server| &server.id).collect();
+        if group_ids.len() != ids.len() || !group_ids.iter().all(|id| unique.contains(id)) {
+            return Err(SshError::InvalidInput("服务器排序列表已发生变化，请刷新后重试".into()));
+        }
+        self.servers.reorder(ids).await
+    }
+
+    pub async fn test_connection(&self, input: TestConnection) -> Result<bool> {
+        let host = input.host.trim().to_lowercase();
+        let username = input.username.trim().to_owned();
+        if host.is_empty()
+            || host
+                .chars()
+                .any(|character| character.is_whitespace() || character.is_control())
+            || input.port == 0
+            || username.is_empty()
+        {
+            return Err(SshError::InvalidInput(
+                "请填写有效的主机、端口和用户名".into(),
+            ));
+        }
+        if let Some(id) = input.server_id.as_deref() {
+            uuid::Uuid::parse_str(id)
+                .map_err(|_| SshError::InvalidInput("服务器 ID 无效".into()))?;
+        }
+        let mut options = SshConnectionOptions {
+            host,
+            port: input.port,
+            username,
+            auth_type: input.auth_type.clone(),
+            credential_ref: None,
+            private_key_path: input.private_key_path.clone(),
+            passphrase_ref: None,
+            connect_timeout: Duration::from_secs(15),
+            ssh_options: input.ssh_options.clone(),
+            proxy_jump: None,
+        };
+        if options.auth_type == AuthType::PrivateKey
+            && options
+                .private_key_path
+                .as_deref()
+                .is_none_or(|path| path.trim().is_empty())
+        {
+            return Err(SshError::InvalidPrivateKey);
+        }
+        let secrets = if let Some(server_id) = input.server_id.as_deref() {
+            let _configuration = self.server_lock(server_id).await;
+            let server = match self.servers.get(server_id).await {
+                Ok(server) => Some(server),
+                Err(SshError::ServerNotFound) => None,
+                Err(error) => return Err(error),
+            };
+            self.resolve_test_secrets(&input, server.as_ref()).await?
+        } else {
+            self.resolve_test_secrets(&input, None).await?
+        };
+        if options.ssh_options.proxy_mode == ProxyMode::Jump {
+            let jump_id = options.ssh_options.proxy_jump_server_ids.first().ok_or(SshError::ProxyJumpInvalid)?;
+            if input.server_id.as_deref() == Some(jump_id.as_str()) { return Err(SshError::ProxyJumpInvalid); }
+            let jump_server = self.servers.get(jump_id).await?;
+            let jump_options = SshConnectionOptions::from(jump_server.clone());
+            let jump_password = if jump_options.auth_type == AuthType::Password { Some(self.credentials.read(jump_options.credential_ref.as_deref().ok_or(SshError::CredentialMissing)?).await?) } else { None };
+            let jump_passphrase = if jump_options.auth_type == AuthType::PrivateKey { match jump_options.passphrase_ref.as_deref() { Some(reference) => Some(self.credentials.read(reference).await?), None => None } } else { None };
+            options.proxy_jump = Some(Box::new(SshProxyJump { options: jump_options, secrets: SshSecrets { password: jump_password, passphrase: jump_passphrase } }));
+        }
+        if options.auth_type == AuthType::Password && secrets.password.is_none() {
+            return Err(SshError::CredentialMissing);
+        }
+        self.sessions.test_connection(options, secrets).await
+    }
+
+    async fn resolve_test_secrets(
+        &self,
+        input: &TestConnection,
+        server: Option<&Server>,
+    ) -> Result<SshSecrets> {
+        let password = match input.password.as_deref() {
+            Some(password) if !password.is_empty() => Some(Zeroizing::new(password.to_owned())),
+            _ if input.use_saved_password && input.auth_type == AuthType::Password => {
+                let reference = server
+                    .filter(|server| server.auth_type == AuthType::Password)
+                    .and_then(|server| server.credential_ref.as_deref())
+                    .ok_or(SshError::CredentialMissing)?;
+                Some(self.credentials.read(reference).await?)
+            }
+            _ => None,
+        };
+        let passphrase = match input.passphrase.as_deref() {
+            Some(passphrase) if !passphrase.is_empty() => {
+                Some(Zeroizing::new(passphrase.to_owned()))
+            }
+            _ if input.use_saved_passphrase && input.auth_type == AuthType::PrivateKey => {
+                let reference = server
+                    .filter(|server| server.auth_type == AuthType::PrivateKey)
+                    .and_then(|server| server.passphrase_ref.as_deref());
+                match reference {
+                    Some(reference) => Some(self.credentials.read(reference).await?),
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        Ok(SshSecrets { password, passphrase })
+    }
+
     pub async fn delete_server(&self, id: &str) -> Result<()> {
         let _configuration = self.server_lock(id).await;
         self.retry_credential_cleanup(Some(id)).await?;
@@ -177,14 +313,21 @@ impl SshApplication {
             } else {
                 None
             };
-            Ok::<_, SshError>((
-                options,
-                SshSecrets {
+            let mut options = options;
+            let secrets = SshSecrets {
                     password,
                     passphrase,
-                },
-                server,
-            ))
+                };
+            if options.ssh_options.proxy_mode == ProxyMode::Jump {
+                let jump_id = options.ssh_options.proxy_jump_server_ids.first().ok_or(SshError::ProxyJumpInvalid)?;
+                if jump_id == &server.id { return Err(SshError::ProxyJumpInvalid); }
+                let jump_server = self.servers.get(jump_id).await?;
+                let jump_options = SshConnectionOptions::from(jump_server.clone());
+                let jump_password = if jump_options.auth_type == AuthType::Password { Some(self.credentials.read(jump_options.credential_ref.as_deref().ok_or(SshError::CredentialMissing)?).await?) } else { None };
+                let jump_passphrase = if jump_options.auth_type == AuthType::PrivateKey { match jump_options.passphrase_ref.as_deref() { Some(reference) => Some(self.credentials.read(reference).await?), None => None } } else { None };
+                options.proxy_jump = Some(Box::new(SshProxyJump { options: jump_options, secrets: SshSecrets { password: jump_password, passphrase: jump_passphrase } }));
+            }
+            Ok::<_, SshError>((options, secrets, server))
         };
         let mut connected_server = None;
         let result = match tokio::time::timeout(Duration::from_secs(10), prepare).await {
@@ -223,6 +366,18 @@ impl SshApplication {
 
     pub async fn clear_connection_history(&self) -> Result<()> {
         self.history.clear().await
+    }
+
+    pub async fn start_forward(&self, session_id: &str, spec: ForwardSpec) -> Result<ForwardRuntime> {
+        self.sessions.forward_start(session_id, spec).await
+    }
+
+    pub async fn stop_forward(&self, session_id: &str, forward_id: &str) -> Result<()> {
+        self.sessions.forward_stop(session_id, forward_id).await
+    }
+
+    pub async fn list_forwards(&self, session_id: &str) -> Result<Vec<ForwardRuntime>> {
+        self.sessions.forward_list(session_id).await
     }
 
     pub async fn forget_host_key(&self, key: &HostKey) -> Result<()> {

@@ -1,5 +1,5 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import { SftpPanel } from './SftpPanel';
 import { useSftpSettings } from '@/presentation/stores/sftp-settings-store';
@@ -16,7 +16,7 @@ export function SftpWorkspace({ children, open, sessionId, serverName, servers, 
   const [width, setWidth] = useState<number | null>(null);
   const [height, setHeight] = useState(40);
   const [queueHeight, setQueueHeight] = useState(35);
-  const { position: preferredPosition, setPosition } = useSftpSettings();
+  const { position: preferredPosition, setPosition, paneView, cyclePaneView } = useSftpSettings();
   const position = preferredPosition === 'bottom' ? 'bottom' : 'right';
   const [windowError, setWindowError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
@@ -57,6 +57,10 @@ export function SftpWorkspace({ children, open, sessionId, serverName, servers, 
           if (position === 'bottom' && ['ArrowUp', 'ArrowDown'].includes(e.key)) { e.preventDefault(); resize(0, box.bottom - box.height * height / 100 + (e.key === 'ArrowUp' ? -20 : 20)); }
         }} />
       <div className="panel-heading"><span className="panel-title" title={serverName}><span>{t('文件')}{serverName ? ` · ${serverName}` : ''}</span></span><div className="sftp-dock-controls">
+        <button className="tool-toggle sftp-local-toggle" disabled={locked || opening} onClick={cyclePaneView}>
+          {paneView === 'both' ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+          {t(paneView === 'both' ? '仅远程' : paneView === 'remote' ? '仅本地' : '全部')}
+        </button>
         <div className="sftp-position" role="group" aria-label={t('文件面板位置')}>
           <button aria-pressed={position === 'right'} onClick={() => setPosition('right')}>{t('右侧')}</button>
           <button aria-pressed={position === 'bottom'} onClick={() => setPosition('bottom')}>{t('下方')}</button>

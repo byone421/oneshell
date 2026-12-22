@@ -6,17 +6,16 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
-    net::TcpStream,
 };
 use tokio_util::sync::CancellationToken;
 
 /// Cancels the transport even while russh's internally spawned handshake is running.
-pub struct Transport {
-    stream: TcpStream,
+pub struct Transport<S> {
+    stream: S,
     cancelled: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
-impl Transport {
-    pub fn new(stream: TcpStream, cancel: CancellationToken) -> Self {
+impl<S> Transport<S> {
+    pub fn new(stream: S, cancel: CancellationToken) -> Self {
         Self {
             stream,
             cancelled: Box::pin(cancel.cancelled_owned()),
@@ -33,7 +32,7 @@ impl Transport {
         }
     }
 }
-impl AsyncRead for Transport {
+impl<S: AsyncRead + Unpin> AsyncRead for Transport<S> {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -46,7 +45,7 @@ impl AsyncRead for Transport {
         Pin::new(&mut this.stream).poll_read(cx, buf)
     }
 }
-impl AsyncWrite for Transport {
+impl<S: AsyncWrite + Unpin> AsyncWrite for Transport<S> {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,

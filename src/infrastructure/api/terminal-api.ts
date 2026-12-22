@@ -17,6 +17,11 @@ export const terminalGateway: TerminalGateway = {
   close: (info) => { const { localShell, ...terminalInfo } = info; return invoke(localShell ? 'local_terminal_close' : 'terminal_close', { ...terminalInfo }); }
 };
 
+export async function exportTerminalText(fileName: string, contents: string) {
+  if (!isDesktop()) throw new Error('文件导出需要桌面版 OneShell。');
+  return invoke<boolean>('terminal_export_text', { fileName, contents });
+}
+
 export async function toggleFullscreen() {
   if (isDesktop()) {
     const appWindow = getCurrentWindow();

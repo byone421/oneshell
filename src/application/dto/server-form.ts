@@ -1,4 +1,4 @@
-import type { AuthType } from '@/domain/entities/server';
+import type { AuthType, SshAdvancedOptions } from '@/domain/entities/server';
 
 export interface ServerFormValues {
   name: string;
@@ -15,4 +15,5 @@ export interface ServerFormValues {
   passphrase?: string;
   deletePassword?: boolean;
   deletePassphrase?: boolean;
+  sshOptions?: SshAdvancedOptions;
 }

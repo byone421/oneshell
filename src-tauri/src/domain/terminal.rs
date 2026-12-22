@@ -40,6 +40,11 @@ pub trait TerminalOutput: Send + Sync {
 }
 
 #[async_trait]
+pub trait TextFileExporter: Send + Sync {
+    async fn save(&self, file_name: &str, contents: String) -> Result<bool>;
+}
+
+#[async_trait]
 pub trait Terminals: Send + Sync {
     async fn open(
         &self,

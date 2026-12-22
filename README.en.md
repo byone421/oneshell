@@ -4,7 +4,7 @@
 
 [中文](README.md) | English
 
-OneShell brings server management, SSH terminals, SFTP transfers, and server monitoring into one workspace. Built with Tauri 2, Rust, React, and TypeScript, **v0.4.0** includes Chinese / English interfaces, multiple workspace themes, and terminal color palettes.
+OneShell brings server management, SSH terminals, SFTP transfers, and server monitoring into one workspace. Built with Tauri 2, Rust, React, and TypeScript, **v0.5.0** includes Chinese / English interfaces, multiple workspace themes, and terminal color palettes.
 
 ![OneShell English home screen](docs/home_en.png)
 
@@ -28,6 +28,7 @@ Check [GitHub Releases](https://github.com/byone421/oneshell/releases) for the f
 | Platform | Requirements | Build format |
 | --- | --- | --- |
 | Windows x64 | Windows 10 / 11, Microsoft Edge WebView2 Runtime | Standalone `OneShell.exe` or an NSIS installer |
+| Windows ARM64 | Windows on ARM, Microsoft Edge WebView2 Runtime | ARM64 NSIS installer |
 | macOS Apple Silicon | macOS 12.3 or later | Native arm64 DMG configuration |
 | macOS Intel | macOS 12.3 or later | Native x64 DMG configuration |
 
@@ -71,6 +72,9 @@ Run each command on its corresponding operating system:
 # Windows x64: NSIS installer
 npm run package:windows
 
+# Windows ARM64: NSIS installer
+npm run package:windows:arm64
+
 # macOS: Apple Silicon
 rustup target add aarch64-apple-darwin
 npm run package:mac:arm64
@@ -80,10 +84,13 @@ rustup target add x86_64-apple-darwin
 npm run package:mac:x64
 ```
 
+Windows ARM64 builds require the Visual Studio ARM64 C++ toolchain. GitHub Actions uses the `amd64_arm64` MSVC cross-compilation configuration on an x64 runner.
+
 | Output | Default path |
 | --- | --- |
 | Windows executable | `src-tauri/target/x86_64-pc-windows-msvc/release/OneShell.exe` |
 | Windows installer | `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/` |
+| Windows ARM64 installer | `src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/` |
 | Apple Silicon DMG | `src-tauri/target/aarch64-apple-darwin/release/bundle/dmg/` |
 | Intel DMG | `src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/` |
 

@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     application::use_cases::server_groups::GroupApplication,
-    domain::ssh::{AuthType, Server, ServerRepository},
+    domain::ssh::{AuthType, Server, ServerRepository, SshAdvancedOptions},
 };
 use std::{path::Path, sync::Arc};
 
@@ -30,6 +30,7 @@ fn server(id: &str, group_id: &str) -> Server {
         sort_order: 3,
         created_at: "original-created".into(),
         updated_at: "original-updated".into(),
+        ssh_options: SshAdvancedOptions::default(),
     }
 }
 

@@ -72,6 +72,9 @@ impl ServerRepository for FailingRepository {
             self.db.save(server).await
         }
     }
+    async fn reorder(&self, ids: Vec<String>) -> Result<Vec<Server>> {
+        self.db.reorder(ids).await
+    }
     async fn delete(&self, id: &str) -> Result<()> {
         self.db.delete(id).await
     }
@@ -104,6 +107,7 @@ fn server() -> Server {
         sort_order: 0,
         created_at: "test".into(),
         updated_at: "test".into(),
+        ssh_options: SshAdvancedOptions::default(),
     }
 }
 fn save(server: Server, password: Option<&str>) -> SaveServer {

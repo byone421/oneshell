@@ -123,6 +123,28 @@ impl ServerRepository for Database {
         tx.commit().await.map_err(db_error)?;
         Ok(())
     }
+    async fn reorder(&self, ids: Vec<String>) -> Result<Vec<Server>> {
+        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        for (sort_order, id) in ids.iter().enumerate() {
+            let row = sqlx::query("SELECT config FROM servers WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(db_error)?
+                .ok_or(SshError::ServerNotFound)?;
+            let mut server: Server = serde_json::from_str(row.get("config")).map_err(|_| SshError::DatabaseError)?;
+            server.sort_order = sort_order as i32;
+            let config = serde_json::to_string(&server).map_err(|_| SshError::DatabaseError)?;
+            sqlx::query("UPDATE servers SET config = ? WHERE id = ?")
+                .bind(config)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_error)?;
+        }
+        tx.commit().await.map_err(db_error)?;
+        self.list().await
+    }
     async fn delete(&self, id: &str) -> Result<()> {
         sqlx::query("DELETE FROM servers WHERE id = ?")
             .bind(id)

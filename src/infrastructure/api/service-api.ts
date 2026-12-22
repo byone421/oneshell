@@ -10,5 +10,9 @@ export const serviceGateway: ServiceGateway = {
   act(sessionId, action, service) {
     if (!isDesktop()) return Promise.reject(new Error('systemctl 服务管理需要桌面版。'));
     return invoke('services_act', { sessionId, action, service });
+  },
+  logs(sessionId, service) {
+    if (!isDesktop()) return Promise.reject(new Error('systemctl 服务管理需要桌面版。'));
+    return invoke<string>('services_logs', { sessionId, service });
   }
 };

@@ -17,9 +17,12 @@ import { formatBytes, formatPermissions, formatModified as modified, formatFileT
 import { nextFileSort, sortFiles, type FileSortColumn } from './file-sort';
 import { FileSortButton } from './FileSortButton';
 import { DirectoryTabs } from './DirectoryTabs';
+import { EditorLineNumbers } from './EditorLineNumbers';
 import { snapshotSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import { useRemoteDirectoryStore } from '@/presentation/stores/remote-directory-store';
 import { useI18n } from '@/presentation/i18n';
+import { useSftpSettings } from '@/presentation/stores/sftp-settings-store';
+import { clipboard } from '@/presentation/clipboard';
 
 type Dialog = { kind: 'mkdir' | 'create-file' | 'rename' | 'delete'; files: RemoteFile[] } | { kind: 'upload'; localPaths: string[]; target: string } | { kind: 'download'; requests: TransferRequest[] };
 type InlineEditor = { file: RemoteFile; original: string; draft: string; fingerprint: string; lineEnding: '\n' | '\r\n'; conflict: boolean };
@@ -66,6 +69,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
   const browsersRef = useRef<HTMLDivElement>(null);
   const [localLocked, setLocalLocked] = useState(false);
   const [localWidth, setLocalWidth] = useState(50);
+  const paneView = useSftpSettings((state) => state.paneView);
   const [queueVisible, setQueueVisible] = useState(false);
   const sessions = useSshStore((s) => s.sessions);
   const session = sessionId ? sessions[sessionId] : undefined;
@@ -91,6 +95,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
   const [properties, setProperties] = useState<RemoteFile | null>(null);
   const [permissionDialog, setPermissionDialog] = useState<PermissionDialog | null>(null);
   const [editor, setEditor] = useState<InlineEditor | null>(null);
+  const editorTextareaRef = useRef<HTMLTextAreaElement>(null);
   const [editNotice, setEditNotice] = useState<{ file: RemoteFile; result: Extract<EditableFile, { kind: 'tooLarge' | 'binary' }> } | null>(null);
   const [externalEditor, setExternalEditor] = useState<ExternalEditor | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<'inline' | 'external' | null>(null);
@@ -391,7 +396,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
     if (box && box.width > 6) setLocalWidth(Math.max(0, Math.min(100, (x - box.left - 3) / (box.width - 6) * 100)));
   };
   return <div ref={panelRef} inert={closing} className="sftp-panel" onClick={() => menu && setMenu(null)}>
-    <div ref={browsersRef} className="sftp-browsers" style={{ '--local-width': `${localWidth}fr`, '--remote-width': `${100 - localWidth}fr` } as CSSProperties}>
+    <div ref={browsersRef} className="sftp-browsers" data-pane-view={paneView} style={{ '--local-width': `${localWidth}fr`, '--remote-width': `${100 - localWidth}fr` } as CSSProperties}>
     <LocalFileBrowser onLockChange={setLocalLocked} sessionId={sessionId} initialPath={server?.sftpLocalPath ?? undefined} tabsLocked={closing || Boolean(dialog || permissionDialog || editor || externalEditor || editNotice || confirmDiscard)} canUpload={Boolean(browserId && isConnected && !busy && !loading)} onUpload={(paths) => void upload(paths)} />
     <div className="sftp-browser-resizer" role="separator" tabIndex={0} aria-label={t('调整本地和远程文件区域宽度')} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(localWidth)}
       onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId); }}
@@ -476,7 +481,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
     {menu && !interactionLocked && createPortal(<div className="sftp-context" role="menu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') setMenu(null); }}>
       {menu.files.length === 1 && menu.files[0].isDirectory && <button role="menuitem" disabled={busy} onClick={() => { const path = menu.files[0].path; changeTab(() => useRemoteDirectoryStore.getState().addTab(path)); }}><Folder size={14} />{t('在新页签打开')}</button>}
       <button role="menuitem" disabled={busy || localLoading || !localPath || menu.files.some((file) => !['file', 'directory'].includes(file.fileType))} onClick={() => download(menu.files)}><Download size={14} />{t('下载')}</button>
-      <button role="menuitem" disabled={menu.files.length !== 1} onClick={() => { const path = menu.files[0].path; setMenu(null); void navigator.clipboard.writeText(path).catch(report); }}><Copy size={14} />{t('复制路径')}</button>
+      <button role="menuitem" disabled={menu.files.length !== 1} onClick={() => { const path = menu.files[0].path; setMenu(null); void clipboard.writeText(path).catch(report); }}><Copy size={14} />{t('复制路径')}</button>
       <button role="menuitem" disabled={busy || menu.files.length !== 1 || menu.files[0].fileType !== 'file' || Boolean(externalEditor)} onClick={() => void openInlineEditor(menu.files[0])}><Pencil size={14} />{t('内置编辑')}</button>
       <button role="menuitem" disabled={busy || menu.files.length !== 1 || menu.files[0].fileType !== 'file' || Boolean(externalEditor)} onClick={() => void openSystemEditor(menu.files[0])}><File size={14} />{t('系统编辑')}</button>
       <button role="menuitem" disabled={busy || menu.files.length !== 1} onClick={() => action('rename', menu.files)}><Pencil size={14} />{t('重命名')}</button>
@@ -495,7 +500,8 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
     </section></div>, document.querySelector('.app-shell') ?? document.body)}
     {editor && createPortal(<div className="modal-backdrop sftp-editor-backdrop" onClick={(e) => e.stopPropagation()}><section className="dialog sftp-editor" role="dialog" aria-modal="true" aria-labelledby="sftp-editor-title">
       <header><div><h2 id="sftp-editor-title">{t('编辑')} · {editor.file.name}</h2><small>{editor.file.path}</small></div><button type="button" className="icon-button" aria-label={t('关闭编辑器')} onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>×</button></header>
-      <textarea autoFocus aria-label={t('文件内容')} spellCheck={false} value={editor.draft} onChange={(e) => setEditor({ ...editor, draft: e.target.value })} onKeyDown={(e) => {
+      <div className="sftp-editor-content"><EditorLineNumbers value={editor.draft} textareaRef={editorTextareaRef} />
+      <textarea ref={editorTextareaRef} autoFocus aria-label={t('文件内容')} spellCheck={false} wrap="off" value={editor.draft} onChange={(e) => setEditor({ ...editor, draft: e.target.value })} onKeyDown={(e) => {
         if (e.key === 'Escape') { e.preventDefault(); if (editor.draft !== editor.original) setConfirmDiscard('inline'); else setEditor(null); }
         if (e.key === 'Tab') {
           e.preventDefault();
@@ -504,7 +510,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
           setEditor({ ...editor, draft: next.value });
           requestAnimationFrame(() => textarea.setSelectionRange(next.selectionStart, next.selectionEnd));
         }
-      }} />
+      }} /></div>
       {editor.conflict && <div className="sftp-edit-conflict" role="alert"><p>{t('远程文件已被其他人修改。重新加载会丢弃当前草稿；覆盖会替换远程版本。')}</p><button type="button" disabled={busy} onClick={() => void reloadInline()}>{t('重新加载')}</button><button type="button" disabled={busy} onClick={() => void saveInline(true)}>{t('覆盖保存')}</button><button type="button" onClick={() => setEditor({ ...editor, conflict: false })}>{t('取消')}</button></div>}
       {error && <p className="sftp-error" role="alert">{t(error)}</p>}
       <footer className="dialog-footer"><span>{new TextEncoder().encode(serializedDraft(editor)).length.toLocaleString()} / 2,097,152 {t('字节')}</span><button type="button" className="secondary-button" disabled={busy} onClick={() => editor.draft !== editor.original ? setConfirmDiscard('inline') : setEditor(null)}>{t('取消')}</button><button type="button" className="primary-button" disabled={busy || editor.draft === editor.original || new TextEncoder().encode(serializedDraft(editor)).length > 2 * 1024 * 1024} onClick={() => void saveInline()}>{t(busy ? '保存中…' : '保存')}</button></footer>

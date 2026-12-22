@@ -305,6 +305,48 @@ impl TestServer {
 }
 
 #[tokio::test]
+async fn connection_test_checks_host_trust_and_authentication_without_reserving_a_session() {
+    let fixture = TestServer::start(new_key().public_key().clone()).await;
+    let hosts = Arc::new(Hosts::default());
+    let manager = SessionManager::new(hosts.clone(), Arc::new(Events::default()));
+
+    assert!(!manager
+        .test_connection(fixture.options(), secrets())
+        .await
+        .unwrap());
+    assert_eq!(fixture.attempts.load(Ordering::SeqCst), 0);
+    assert!(manager.list().await.is_empty());
+
+    hosts.trust(&fixture.host_key()).await.unwrap();
+    assert!(manager
+        .test_connection(fixture.options(), secrets())
+        .await
+        .unwrap());
+    assert_eq!(fixture.attempts.load(Ordering::SeqCst), 1);
+    assert!(manager.list().await.is_empty());
+
+    let mut invalid_credentials = secrets();
+    invalid_credentials.password = Some(zeroize::Zeroizing::new("incorrect".into()));
+    assert!(matches!(
+        manager
+            .test_connection(fixture.options(), invalid_credentials)
+            .await,
+        Err(SshError::AuthenticationFailed)
+    ));
+    assert!(manager.list().await.is_empty());
+
+    *fixture.key.lock().unwrap() = new_key();
+    assert!(matches!(
+        manager.test_connection(fixture.options(), secrets()).await,
+        Err(SshError::HostKeyMismatch)
+    ));
+    assert!(manager.list().await.is_empty());
+
+    manager.shutdown().await;
+    fixture.stop().await;
+}
+
+#[tokio::test]
 async fn passwords_explicit_host_trust_key_changes_and_independent_connections() {
     let fixture = TestServer::start(new_key().public_key().clone()).await;
     let hosts = Arc::new(Hosts::default());

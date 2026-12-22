@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Moon, MoreHorizontal, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Moon, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import type { TerminalTab } from '@/domain/entities/terminal';
 import { isDarkTheme, themes, terminalThemeOptions, type Theme, type TerminalThemeId } from '@/presentation/themes';
@@ -22,17 +22,21 @@ import { useTerminalStore } from '@/presentation/stores/terminal-store';
 import { terminalShortcut } from '@/presentation/terminal-shortcuts';
 import { toggleFullscreen } from '@/infrastructure/api/terminal-api';
 import { ServerDialog } from '@/presentation/components/ServerDialog';
+import { ServerDeleteDialog } from '@/presentation/components/ServerDeleteDialog';
 import { GroupSettings } from '@/presentation/components/GroupSettings';
 import { useI18n } from '@/presentation/i18n';
+import { clipboard } from '@/presentation/clipboard';
 import { activeSession, useSshStore } from '@/presentation/stores/ssh-store';
 import { isDesktop, errorMessage } from '@/infrastructure/api/ssh-api';
 import { hostSftpWorkspaces, openSftpWindow, openServicesWindow, openMonitorWindow, windowApi } from '@/infrastructure/api/window-api';
 import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-settings-store';
 import { QuickCommandSettings } from '@/presentation/components/QuickCommandSettings';
 import { QuickCommandEditorWindow } from '@/presentation/components/QuickCommandEditorWindow';
+import { ForwardingPanel } from '@/presentation/components/ForwardingPanel';
 import { listen } from '@tauri-apps/api/event';
 import { snapshotSftpWorkspace, restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
 import appIcon from '@/assets/app-icon.png';
+import { version } from '../../package.json';
 
 type ActiveView = 'home' | 'servers' | 'history' | 'settings';
 const maxArrangedTerminals = 8;
@@ -40,7 +44,7 @@ const terminalArrangements = [
   ['vertical', '垂直排列'], ['horizontal', '水平排列'], ['grid', '网格排列'], ['single', '恢复单窗口']
 ] as const satisfies ReadonlyArray<readonly [TerminalArrangement, string]>;
 
-const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: '', authType: 'password', groupId: null, remark: '' };
+const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: 'root', authType: 'password', groupId: null, remark: '', sshOptions: { proxyMode: 'direct', proxyJumpServerIds: [], forwardAgent: false, forwardingProfiles: [] } };
 const themeLabels: Record<Theme, string> = {
   light: '浅色', dark: '暗色', midnight: '午夜', forest: '森林',
   violet: '紫雾', amber: '暖金', sage: '护眼绿', rose: '柔粉', clay: '暖褐'
@@ -51,8 +55,14 @@ function serverFormValues(server: Server): ServerFormValues {
     name: server.name, host: server.host, port: server.port, username: server.username,
     authType: server.authType, groupId: server.groupId, remark: server.remark ?? '',
     privateKeyPath: server.privateKeyPath,
-    sftpLocalPath: server.sftpLocalPath ?? '', sftpRemotePath: server.sftpRemotePath ?? ''
+    sftpLocalPath: server.sftpLocalPath ?? '', sftpRemotePath: server.sftpRemotePath ?? '',
+    sshOptions: server.sshOptions ?? { proxyMode: 'direct', proxyJumpServerIds: [], forwardAgent: false, forwardingProfiles: [] }
   };
+}
+
+function serverAddress(server: Server): string {
+  const host = server.host.includes(':') && !server.host.startsWith('[') ? `[${server.host}]` : server.host;
+  return `${host}:${server.port}`;
 }
 
 function MainApp() {
@@ -60,14 +70,17 @@ function MainApp() {
   const [activeView, setActiveView] = useState<ActiveView>('home');
   const [search, setSearch] = useState('');
   const [serverForm, setServerForm] = useState<{ initial: ServerFormValues; editingId?: string } | null>(null);
-  const [serverMenu, setServerMenu] = useState<{ server: Server; trigger: HTMLButtonElement; left: number; top: number } | null>(null);
+  const [serverMenu, setServerMenu] = useState<{ server: Server; trigger: HTMLElement; left: number; top: number } | null>(null);
+  const [deletingServer, setDeletingServer] = useState<Server | null>(null);
   const editingId = serverForm?.editingId;
-  const [rightPanel, setRightPanel] = useState<'sftp' | 'monitor' | 'services' | null>(null);
+  const [rightPanel, setRightPanel] = useState<'sftp' | 'monitor' | 'services' | 'forwarding' | null>(null);
   const [collapsed, setCollapsed] = useState(() => window.matchMedia('(max-width: 640px)').matches);
   const [favorites, setFavorites] = useState<string[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
   const [draggedGroup, setDraggedGroup] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null);
+  const [draggedServer, setDraggedServer] = useState<{ id: string; groupId: string | null } | null>(null);
+  const [serverDropTarget, setServerDropTarget] = useState<{ id: string; after: boolean } | null>(null);
   const [reordering, setReordering] = useState(false);
   const [theme, setTheme] = useTheme();
   const [terminalTheme, setTerminalTheme] = useTerminalTheme();
@@ -80,10 +93,19 @@ function MainApp() {
   const arrangementDialog = useRef<HTMLDialogElement>(null);
   const [renamingTab, setRenamingTab] = useState<{ tabId: string; title: string } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
-  const { servers, groups, selectedId, select, add, update, remove, load, error, reorderGroups } = useServerStore();
+  const { servers, groups, selectedId, select, add, update, remove, load, error, reorderGroups, reorder: reorderServersInStore } = useServerStore();
   const [sshError, setSshError] = useState<string | null>(null);
   const [closeBlocked, setCloseBlocked] = useState(false);
   const reportWindowError = useCallback((error: unknown) => setSshError(errorMessage(error)), []);
+  useEffect(() => {
+    try {
+      localStorage.removeItem('oneshell-workspace-v1');
+      for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+        const key = localStorage.key(index);
+        if (key?.startsWith('oneshell-sftp-workspace-')) localStorage.removeItem(key);
+      }
+    } catch { /* Ignore unavailable browser storage. */ }
+  }, []);
   useEffect(() => {
     void windowApi.recoverQuickCommandsModal().catch(reportWindowError);
   }, [reportWindowError]);
@@ -146,7 +168,7 @@ function MainApp() {
   const activeTab = tabs.find((tab) => tab.id === activeId);
   const activeSessionId = activeTab?.sessionId ?? null;
   const activeServerName = servers.find((server) => server.id === activeTab?.serverId)?.name ?? activeTab?.title;
-  const togglePanel = (panel: 'sftp' | 'monitor' | 'services', tab: TerminalTab) => {
+  const togglePanel = (panel: 'sftp' | 'monitor' | 'services' | 'forwarding', tab: TerminalTab) => {
     if (useSshStore.getState().sessions[tab.sessionId]?.status !== 'connected') return;
     const sameVisibleSession = activeView === 'servers' && activeSessionId === tab.sessionId;
     selectTab(tab.id);
@@ -251,18 +273,28 @@ function MainApp() {
     setTabMenu(null);
   };
 
-  const openCreate = () => setServerForm({ initial: emptyForm });
+  const openCreate = (groupId: string | null = null) => setServerForm({ initial: { ...emptyForm, groupId } });
   const openEdit = (server: Server) => setServerForm({ initial: serverFormValues(server), editingId: server.id });
   const openCopy = (server: Server) => setServerForm({
     initial: { ...serverFormValues(server), name: t('{name} 的副本', { name: server.name }) }
   });
-  const openServerMenu = (server: Server, trigger: HTMLButtonElement) => {
+  const openServerMenu = (server: Server, trigger: HTMLElement, position?: { left: number; top: number }) => {
     const { top, bottom, right } = trigger.getBoundingClientRect();
-    setServerMenu({ server, trigger, left: Math.max(8, right - 156), top: bottom + 80 <= window.innerHeight ? bottom + 4 : top - 76 });
+    setServerMenu({
+      server, trigger,
+      left: Math.max(8, Math.min(position?.left ?? right - 156, window.innerWidth - 164)),
+      top: Math.max(8, Math.min(position?.top ?? (bottom + 220 <= window.innerHeight ? bottom + 4 : top - 212), window.innerHeight - 220))
+    });
   };
   const closeServerMenu = () => {
     serverMenu?.trigger.focus();
     setServerMenu(null);
+  };
+  const copyServerText = async (text: string) => {
+    closeServerMenu();
+    setSshError(null);
+    try { await clipboard.writeText(text); }
+    catch { setSshError(t('复制失败，请检查剪贴板权限后重试。')); }
   };
   const closeServerForm = () => setServerForm(null);
   const focusServerSearch = () => { setActiveView('servers'); setCollapsed(false); requestAnimationFrame(() => searchRef.current?.focus()); };
@@ -284,11 +316,24 @@ function MainApp() {
     catch (e) { setSshError(errorMessage(e)); }
     finally { setReordering(false); }
   };
+  const moveServer = async (id: string, targetId: string, after: boolean, groupId: string | null) => {
+    if (reordering || id === targetId) return;
+    const ordered = servers.filter((server) => server.groupId === groupId).sort((a, b) => a.sortOrder - b.sortOrder);
+    const ids = ordered.map((server) => server.id).filter((serverId) => serverId !== id);
+    const target = ids.indexOf(targetId);
+    if (target < 0) return;
+    ids.splice(target + Number(after), 0, id);
+    if (ids.every((serverId, index) => serverId === ordered[index]?.id)) return;
+    setReordering(true); setSshError(null);
+    try { await reorderServersInStore(ids); }
+    catch (e) { setSshError(errorMessage(e)); }
+    finally { setReordering(false); }
+  };
 
   useEffect(() => {
     const handleShortcut = (event: KeyboardEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (serverForm || target?.closest('[role="dialog"], [role="alertdialog"]')) return;
+      if (serverForm || deletingServer || target?.closest('[role="dialog"], [role="alertdialog"]')) return;
       const editingField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]')) && !target?.closest('.xterm');
       const action = terminalShortcut(event, editingField);
       if (!action) return;
@@ -301,7 +346,7 @@ function MainApp() {
     };
     window.addEventListener('keydown', handleShortcut, true);
     return () => window.removeEventListener('keydown', handleShortcut, true);
-  }, [activeId, activeTab, closeTab, createTerminal, nextTab, reportWindowError, serverForm, togglePanel]);
+  }, [activeId, activeTab, closeTab, createTerminal, deletingServer, nextTab, reportWindowError, serverForm, togglePanel]);
 
   return <div className="app-shell" data-theme={theme} onContextMenuCapture={(event) => {
     const target = event.target;
@@ -344,23 +389,24 @@ function MainApp() {
         </div>
         <div className="sidebar-tools">
           <button className="search-box" title={t('搜索服务器')} onClick={() => collapsed && focusServerSearch()}><Search size={15} />{!collapsed && <input ref={searchRef} placeholder={t('搜索服务器')} value={search} onChange={(event) => setSearch(event.target.value)} />}</button>
-          <button className="icon-button add-server" title={t('添加服务器')} aria-label={t('添加服务器')} onClick={openCreate}><Plus size={16} /></button>
+          <button className="icon-button add-server" title={t('添加服务器')} aria-label={t('添加服务器')} onClick={() => openCreate()}><Plus size={16} /></button>
         </div>
 
         {!collapsed && <div className="server-navigation">
-          {favorites.length > 0 && <section className="server-section"><div className="section-title"><span>{t('收藏')}</span></div>{servers.filter((server) => favorites.includes(server.id)).map((server) => <ServerRow key={`favorite-${server.id}`} server={server} selected={selectedId === server.id} favorite onSelect={() => chooseServer(server.id)} onOpenMenu={openServerMenu} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}</section>}
+          {favorites.length > 0 && <section className="server-section"><div className="section-title"><span>{t('收藏')}</span></div>{servers.filter((server) => favorites.includes(server.id)).map((server) => <ServerRow key={`favorite-${server.id}`} server={server} selected={selectedId === server.id} favorite onSelect={() => chooseServer(server.id)} onConnect={() => quickConnect(server)} onOpenMenu={openServerMenu} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => setDeletingServer(server)} />)}</section>}
           <section className="server-section"><div className="section-title"><span>{t('服务器分组')}</span></div>{[...groups, { id: null, name: t('未分组'), color: '#9ca3af' }].map((group) => {
-            const groupServers = filtered.filter((server) => server.groupId === group.id);
+            const groupServers = filtered.filter((server) => server.groupId === group.id).sort((a, b) => a.sortOrder - b.sortOrder);
             const isCollapsed = collapsedGroups.includes(group.id ?? 'ungrouped');
             return <div className="group" key={group.id ?? 'ungrouped'}>
               <div className={`group-heading-row ${dropTarget?.id === group.id ? (dropTarget.after ? 'drop-after' : 'drop-before') : ''}`} onDragOver={(event) => { if (!group.id || !draggedGroup || draggedGroup === group.id || reordering) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const rect = event.currentTarget.getBoundingClientRect(); setDropTarget({ id: group.id, after: event.clientY >= rect.top + rect.height / 2 }); }} onDragLeave={() => setDropTarget(null)} onDrop={(event) => { event.preventDefault(); if (draggedGroup && group.id && dropTarget?.id === group.id) void moveGroup(draggedGroup, group.id, dropTarget.after); setDraggedGroup(null); setDropTarget(null); }}>
                 <button className="group-heading" onClick={() => toggleGroup(group.id ?? 'ungrouped')} aria-expanded={!isCollapsed}><ChevronDown size={14} className={isCollapsed ? 'rotated' : ''} /><span className="group-color-dot" style={{ backgroundColor: group.color }} aria-hidden="true" /><span>{group.name}</span><span className="group-count">{groupServers.length}</span></button>
+                <button type="button" className="group-add-server" title={`${t('添加服务器')} · ${group.name}`} aria-label={`${t('添加服务器')} · ${group.name}`} onClick={() => openCreate(group.id)}><Plus size={14} /></button>
                 {group.id && <button className="group-drag-handle" draggable={!reordering} disabled={reordering} title={t('拖动排序，或使用上下方向键')} aria-label={`${t('调整分组')} ${group.name}`} onDragStart={(event) => { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', group.id!); setDraggedGroup(group.id); }} onDragEnd={() => { setDraggedGroup(null); setDropTarget(null); }} onKeyDown={(event) => { if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return; event.preventDefault(); const index = groups.findIndex((item) => item.id === group.id); const target = groups[index + (event.key === 'ArrowUp' ? -1 : 1)]; if (target) void moveGroup(group.id!, target.id, event.key === 'ArrowDown'); }}><GripVertical size={14} /></button>}
               </div>
-              {!isCollapsed && groupServers.map((server) => <ServerRow key={server.id} server={server} selected={selectedId === server.id} favorite={favorites.includes(server.id)} onSelect={() => chooseServer(server.id)} onOpenMenu={openServerMenu} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => remove(server.id)} />)}
+              {!isCollapsed && groupServers.map((server) => <ServerRow key={server.id} server={server} selected={selectedId === server.id} favorite={favorites.includes(server.id)} groupId={group.id} reorderDisabled={reordering} serverDropTarget={serverDropTarget} onServerDragStart={(id, groupId) => { setDraggedServer({ id, groupId }); setServerDropTarget(null); }} onServerDragOver={(id, groupId, event) => { if (!draggedServer || draggedServer.groupId !== groupId || draggedServer.id === id || reordering) return; event.preventDefault(); event.dataTransfer.dropEffect = 'move'; const rect = event.currentTarget.getBoundingClientRect(); setServerDropTarget({ id, after: event.clientY >= rect.top + rect.height / 2 }); }} onServerDrop={(id, groupId, event) => { event.preventDefault(); if (draggedServer?.groupId === groupId && serverDropTarget?.id === id) void moveServer(draggedServer.id, id, serverDropTarget.after, groupId); setDraggedServer(null); setServerDropTarget(null); }} onServerDragEnd={() => { setDraggedServer(null); setServerDropTarget(null); }} onSelect={() => chooseServer(server.id)} onConnect={() => quickConnect(server)} onOpenMenu={openServerMenu} onToggleFavorite={() => toggleFavorite(server.id)} onDelete={() => setDeletingServer(server)} />)}
             </div>;
           })}</section>
-          <div className="demo-note">{t(isDesktop() ? '选择服务器后点击连接 SSH。' : '以下为示例配置；SSH 连接需要桌面版。')}</div>{(error || sshError) && <p className="connection-error" role="alert">{error || sshError}</p>}
+          <div className="demo-note">{t(isDesktop() ? '双击服务器即可连接 SSH。' : '以下为示例配置；SSH 连接需要桌面版。')}</div>{(error || sshError) && <p className="connection-error" role="alert">{error || sshError}</p>}
         </div>}
 
         <nav className="secondary-nav" aria-label={t('工作区导航')}>
@@ -438,8 +484,8 @@ function MainApp() {
           if (!activeSessionId) return;
           await openServicesWindow(activeSessionId, activeServerName, t('服务管理'));
           setRightPanel(null);
-        }} />}</div>
-        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell 0.4.0</span></footer>
+        }} />}{activeView === 'servers' && rightPanel === 'forwarding' && activeSessionId && <ForwardingPanel key={activeSessionId} sessionId={activeSessionId} server={servers.find((server) => server.id === activeTab?.serverId) ?? null} onClose={() => setRightPanel(null)} />}</div>
+        <footer className="statusbar"><span>{selected ? `${selected.username}@${selected.host}` : t('尚未连接服务器')}</span><span className="status-spacer" /><span>OneShell {version}</span></footer>
       </main>
 
     </div>
@@ -450,29 +496,63 @@ function MainApp() {
         onKeyDown={(event) => { if (event.key === 'Escape') closeServerMenu(); }}>
         <button type="button" autoFocus onClick={() => { closeServerMenu(); openEdit(serverMenu.server); }}>{t('编辑服务器')}</button>
         <button type="button" onClick={() => { closeServerMenu(); openCopy(serverMenu.server); }}>{t('复制服务器')}</button>
+        <button type="button" onClick={() => void copyServerText(serverAddress(serverMenu.server))}>{t('复制 IP:PORT')}</button>
+        <button type="button" onClick={() => void copyServerText(`${serverMenu.server.username}@${serverAddress(serverMenu.server)}`)}>{t('复制连接信息')}</button>
+        <div className="tab-context-separator" />
+        <button type="button" onClick={() => { closeServerMenu(); toggleFavorite(serverMenu.server.id); }}>{serverMenu && favorites.includes(serverMenu.server.id) ? t('取消收藏') : t('收藏服务器')}</button>
+        <button type="button" onClick={() => { closeServerMenu(); setDeletingServer(serverMenu.server); }}>{t('删除服务器')}</button>
       </div>
     </>}
     <HostKeyDialog />
-    {serverForm && <ServerDialog initial={serverForm.initial} editing={Boolean(editingId)} onClose={closeServerForm} onSave={save} onDelete={editingId ? () => { void remove(editingId); closeServerForm(); } : undefined} />}
+    {serverForm && <ServerDialog initial={serverForm.initial} editing={Boolean(editingId)} serverId={editingId} onClose={closeServerForm} onSave={save} onDelete={editingId ? () => {
+      const server = servers.find((item) => item.id === editingId);
+      if (server) setDeletingServer(server);
+    } : undefined} />}
+    {deletingServer && <ServerDeleteDialog server={deletingServer} onCancel={() => setDeletingServer(null)} onConfirm={async () => {
+      await remove(deletingServer.id);
+      const state = useServerStore.getState();
+      if (state.servers.some((server) => server.id === deletingServer.id)) {
+        throw new Error(state.error ?? t('操作失败，请稍后重试'));
+      }
+      if (editingId === deletingServer.id) closeServerForm();
+      setDeletingServer(null);
+    }} />}
   </div>;
 }
 
 function NavItem({ active, collapsed, label, icon: Icon, onClick }: { active: boolean; collapsed: boolean; label: string; icon: typeof FolderTree; onClick: () => void }) { return <button className={`nav-item ${active ? 'active' : ''}`} title={collapsed ? label : undefined} onClick={onClick}><Icon size={16} />{!collapsed && <span>{label}</span>}</button>; }
 
-function ServerRow({ server, selected, favorite, onSelect, onOpenMenu, onToggleFavorite, onDelete }: {
-  server: Server; selected: boolean; favorite: boolean; onSelect: () => void;
-  onOpenMenu: (server: Server, trigger: HTMLButtonElement) => void; onToggleFavorite: () => void; onDelete: () => void;
+function ServerRow({ server, selected, favorite, groupId, reorderDisabled = false, serverDropTarget, onServerDragStart, onServerDragOver, onServerDrop, onServerDragEnd, onSelect, onConnect, onOpenMenu, onToggleFavorite, onDelete }: {
+  server: Server; selected: boolean; favorite: boolean; onSelect: () => void; onConnect: () => void;
+  groupId?: string | null; reorderDisabled?: boolean; serverDropTarget?: { id: string; after: boolean } | null;
+  onServerDragStart?: (id: string, groupId: string | null) => void;
+  onServerDragOver?: (id: string, groupId: string | null, event: DragEvent<HTMLDivElement>) => void;
+  onServerDrop?: (id: string, groupId: string | null, event: DragEvent<HTMLDivElement>) => void;
+  onServerDragEnd?: () => void;
+  onOpenMenu: (server: Server, trigger: HTMLElement, position?: { left: number; top: number }) => void; onToggleFavorite: () => void; onDelete: () => void;
 }) {
   const { t } = useI18n();
   const sessions = useSshStore((s) => s.sessions);
   const connected = Object.values(sessions).some((s) => s.serverId === server.id && s.status === 'connected');
   const connecting = Object.values(sessions).some((s) => s.serverId === server.id && activeSession(s));
-  return <div className={`server-row ${selected ? 'selected' : ''}`}>
-    <button className="server-select" onClick={onSelect}><span className={`status-dot ${connected ? 'connected' : connecting ? 'connecting' : ''}`} /><span className="server-copy"><strong>{server.name}</strong><small>{server.username}@{server.host}</small></span></button>
+  const reorderable = groupId !== undefined && Boolean(onServerDragStart);
+  const dropPosition = serverDropTarget?.id === server.id ? (serverDropTarget.after ? ' drop-after' : ' drop-before') : '';
+  return <div className={`server-row ${selected ? 'selected' : ''}${dropPosition}`} draggable={reorderable && !reorderDisabled} onDragStart={(event) => {
+    if (!reorderable) return;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', server.id);
+    onServerDragStart?.(server.id, groupId ?? null);
+  }} onDragOver={(event) => onServerDragOver?.(server.id, groupId ?? null, event)} onDrop={(event) => onServerDrop?.(server.id, groupId ?? null, event)} onDragEnd={onServerDragEnd} onContextMenu={(event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.server-select') ?? event.currentTarget;
+    onOpenMenu(server, trigger, { left: event.clientX, top: event.clientY });
+  }}>
+    <button className="server-select" onClick={onSelect} onDoubleClick={onConnect} title={t('双击连接服务器')}><span className={`status-dot ${connected ? 'connected' : connecting ? 'connecting' : ''}`} /><span className="server-copy"><strong>{server.name}</strong><small>{server.username}@{server.host}</small></span></button>
     <div className="server-actions">
       <button className={`row-action favorite-action ${favorite ? 'is-favorite' : ''}`} title={favorite ? t('取消收藏') : t('收藏服务器')} aria-label={favorite ? t('取消收藏') : t('收藏服务器')} onClick={onToggleFavorite}><Star size={13} fill={favorite ? 'currentColor' : 'none'} /></button>
-      <button className="row-action" title={t('服务器操作')} aria-label={t('服务器操作')} onClick={(event) => onOpenMenu(server, event.currentTarget)}><MoreHorizontal size={15} /></button>
       <button className="row-action delete-action" title={t('删除服务器')} aria-label={t('删除服务器')} onClick={onDelete}><X size={14} /></button>
+      {reorderable && <span className="server-drag-handle" title={t('拖动排序，或使用上下方向键')} aria-hidden="true"><GripVertical size={14} /></span>}
     </div>
   </div>;
 }
@@ -480,12 +560,14 @@ function ServerRow({ server, selected, favorite, onSelect, onOpenMenu, onToggleF
 function SettingsView({ theme, terminalTheme, onThemeChange, onTerminalThemeChange, language, onLanguageChange }: { theme: Theme; terminalTheme: TerminalThemeId; onThemeChange: (theme: Theme) => void; onTerminalThemeChange: (theme: TerminalThemeId) => void; language: 'zh-CN' | 'en-US'; onLanguageChange: (language: 'zh-CN' | 'en-US') => void }) {
   const { t } = useI18n();
   const { position, setPosition } = useSftpSettings();
+  const { reconnectPolicy, setReconnectPolicy } = useSshStore();
   return <div className="settings-view">
     <div className="settings-header"><span className="eyebrow">{t('应用')}</span><h1>{t('设置')}</h1><p>{t('管理 OneShell 工作区。')}</p></div>
     <div className="settings-section"><div><h3>{t('语言')}</h3><p>{t('选择界面显示语言。')}</p></div><div className="sftp-settings-control"><select aria-label={t('语言')} value={language} onChange={(event) => onLanguageChange(event.target.value as 'zh-CN' | 'en-US')}><option value="zh-CN">{t('中文')}</option><option value="en-US">English</option></select></div></div>
     <div className="settings-section"><div><h3>{t('外观')}</h3><p>{t('选择工作区主题。')}</p></div><div className="sftp-settings-control"><select aria-label={t('外观主题')} value={theme} onChange={(event) => onThemeChange(event.target.value as Theme)}>{themes.map((preset) => <option key={preset} value={preset}>{t(themeLabels[preset])}</option>)}</select></div></div>
     <div className="settings-section"><div><h3>{t('终端配色')}</h3><p>{t('选择终端颜色；跟随应用时使用工作区主题对应的终端配色。')}</p></div><div className="sftp-settings-control"><select aria-label={t('终端配色')} value={terminalTheme} onChange={(event) => onTerminalThemeChange(event.target.value as TerminalThemeId)}><optgroup label={t('跟随应用')}><option value="follow-app">{t('跟随应用')}</option></optgroup><optgroup label={t('经典')}><option value="classic-light">{t('经典浅色')}</option><option value="classic-dark">{t('经典暗色')}</option></optgroup><optgroup label={t('彩色预设')}>{terminalThemeOptions.slice(3).map((preset) => <option key={preset} value={preset}>{preset === 'solarized-dark' ? 'Solarized Dark' : preset[0].toUpperCase() + preset.slice(1)}</option>)}</optgroup></select></div></div>
     <div className="settings-section"><div><h3>{t('SFTP 默认打开位置')}</h3><p>{t('选择文件管理打开在右侧、下方或独立窗口。')}</p></div><div className="sftp-settings-control"><select aria-label={t('SFTP 默认打开位置')} value={position} onChange={(event) => setPosition(event.target.value as SftpPosition)}><option value="right">{t('右侧')}</option><option value="bottom">{t('下方')}</option><option value="window">{t('新窗口')}</option></select></div></div>
+    <div className="settings-section"><div><h3>SSH 断线重连</h3><p>连接断开后自动尝试恢复，普通 Shell 命令可能已经结束。</p></div><div className="sftp-settings-control reconnect-control"><label className="reconnect-enabled"><input type="checkbox" checked={reconnectPolicy.enabled} onChange={(event) => setReconnectPolicy({ ...reconnectPolicy, enabled: event.target.checked })} />启用</label><label>最大次数 <input aria-label="最大重连次数" type="number" min={1} max={20} value={reconnectPolicy.maxAttempts} onChange={(event) => setReconnectPolicy({ ...reconnectPolicy, maxAttempts: Number(event.target.value) })} /></label><label>初始间隔（毫秒） <input aria-label="初始重连间隔" type="number" min={500} max={60000} step={500} value={reconnectPolicy.baseDelayMs} onChange={(event) => setReconnectPolicy({ ...reconnectPolicy, baseDelayMs: Number(event.target.value) })} /></label></div></div>
     <QuickCommandSettings />
     <GroupSettings />
   </div>;

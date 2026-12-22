@@ -15,7 +15,7 @@ export function TerminalWorkspace({ theme, terminalTheme, servers, selected, vis
   servers: Server[]; selected: Server | null; visible: boolean; onConfigure: () => void;
   arrangement: TerminalArrangement;
   showTabNumbers: boolean;
-  rightPanel: 'sftp' | 'monitor' | 'services' | null; onTogglePanel: (panel: 'sftp' | 'monitor' | 'services', tab: TerminalTab) => void;
+  rightPanel: 'sftp' | 'monitor' | 'services' | 'forwarding' | null; onTogglePanel: (panel: 'sftp' | 'monitor' | 'services' | 'forwarding', tab: TerminalTab) => void;
 }) {
   const { sessions } = useSshStore();
   const { tabs, activeId, open, select } = useTerminalStore();
@@ -27,7 +27,10 @@ export function TerminalWorkspace({ theme, terminalTheme, servers, selected, vis
       if (session.status !== 'connected' || opened.current.has(session.sessionId)) continue;
       opened.current.add(session.sessionId);
       const server = servers.find((server) => server.id === session.serverId);
-      if (!tabs.some((tab) => tab.sessionId === session.sessionId)) open(session.sessionId, session.serverId, server?.name ?? 'SSH');
+      if (!tabs.some((tab) => tab.sessionId === session.sessionId)) {
+        const reused = useTerminalStore.getState().replaceDisconnectedSession(session.sessionId, session.serverId, server?.name ?? 'SSH');
+        if (!reused) open(session.sessionId, session.serverId, server?.name ?? 'SSH');
+      }
     }
   }, [sessions, servers, open, tabs]);
   const arranged = arrangement !== 'single' && tabs.length > 1 && activeId !== null;

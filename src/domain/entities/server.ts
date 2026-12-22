@@ -1,5 +1,28 @@
 export type AuthType = 'password' | 'privateKey';
 
+export type ProxyMode = 'direct' | 'jump' | 'command';
+
+export type ForwardKind = 'local' | 'remote' | 'dynamic';
+
+export interface ForwardSpec {
+  id: string;
+  kind: ForwardKind;
+  bindAddress: string;
+  bindPort: number;
+  destinationHost?: string;
+  destinationPort?: number;
+  autoStart: boolean;
+}
+
+export interface SshAdvancedOptions {
+  proxyMode: ProxyMode;
+  proxyJumpServerIds: string[];
+  proxyCommand?: string;
+  forwardAgent: boolean;
+  sshConfigAlias?: string;
+  forwardingProfiles: ForwardSpec[];
+}
+
 export interface Server {
   id: string;
   groupId: string | null;
@@ -17,6 +40,7 @@ export interface Server {
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+  sshOptions?: SshAdvancedOptions;
 }
 
 export interface ServerGroup {
@@ -45,6 +69,16 @@ export interface SshConnectionOptions {
   port: number;
   username: string;
   authType: AuthType;
+  privateKeyPath?: string;
+  sshOptions?: SshAdvancedOptions;
+}
+
+export interface SshConnectionTestInput extends SshConnectionOptions {
+  serverId?: string;
+  password?: string;
+  passphrase?: string;
+  useSavedPassword: boolean;
+  useSavedPassphrase: boolean;
 }
 
 export interface SshSession {
@@ -69,6 +103,7 @@ export interface HostKey {
 export interface SshError { code: string; category?: string; message?: string }
 
 export interface SshGateway {
+  testConnection(input: SshConnectionTestInput): Promise<boolean>;
   connect(serverId: string, sessionId: string): Promise<SshSession>;
   disconnect(sessionId: string): Promise<void>;
   getStatus(sessionId: string): Promise<SshSession>;
@@ -78,3 +113,17 @@ export interface SshGateway {
   forgetHostKey(key: HostKey): Promise<void>;
   subscribe(callback: (session: SshSession) => void): Promise<() => void>;
 }
+
+export interface ForwardRuntime extends ForwardSpec {
+  sessionId: string;
+  status: 'starting' | 'running' | 'stopped' | 'failed';
+  error?: string;
+}
+
+export interface SshForwardingGateway {
+  start(sessionId: string, spec: ForwardSpec): Promise<ForwardRuntime>;
+  stop(sessionId: string, forwardId: string): Promise<void>;
+  list(sessionId: string): Promise<ForwardRuntime[]>;
+}
+
+export interface SshConfigImportResult { servers: Server[]; warnings: string[]; }

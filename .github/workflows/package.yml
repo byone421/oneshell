@@ -24,6 +24,11 @@ jobs:
             target: x86_64-pc-windows-msvc
             bundles: nsis
             artifact: OneShell-windows-x64
+          - name: Windows ARM64
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
+            artifact: OneShell-windows-arm64
           - name: macOS Apple Silicon
             os: macos-15
             target: aarch64-apple-darwin
@@ -44,6 +49,11 @@ jobs:
         with:
           targets: ${{ matrix.target }}
           components: rustfmt
+      - name: Configure MSVC for ARM64 cross compilation
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64_arm64
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
@@ -75,7 +85,11 @@ jobs:
           security list-keychains -d user -s "$keychain"
           security default-keychain -d user -s "$keychain"
       - name: Rust tests including native credentials and Unicode paths
+        if: matrix.target != 'aarch64-pc-windows-msvc'
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
+      - name: Compile Rust tests for Windows ARM64
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        run: cargo test --no-run --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
       - name: Remove temporary test Keychain
         if: always() && runner.os == 'macOS'
         shell: bash

@@ -1,6 +1,8 @@
 use super::{host_key, session::Session};
 use crate::domain::ssh::*;
 use std::sync::Arc;
+use tokio::io::copy_bidirectional;
+use tokio::net::TcpStream;
 
 pub struct Handler {
     pub host: String,
@@ -34,5 +36,57 @@ impl russh::client::Handler for Handler {
                 Ok(false)
             }
         }
+    }
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<russh::client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: russh::client::ChannelOpenHandle,
+        _session: &mut russh::client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        let target = {
+            let forwardings = self.session.forwardings.lock().await;
+            forwardings.values().find(|forward| {
+                forward.status == "running"
+                    && forward.kind == ForwardKind::Remote
+                    && forward.bind_address == connected_address
+                    && u32::from(forward.bind_port) == connected_port
+            }).and_then(|forward| Some((forward.destination_host.clone()?, forward.destination_port?)))
+        };
+        let Some((host, port)) = target else {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        };
+        reply.accept().await;
+        let mut remote = channel.into_stream();
+        let mut local = TcpStream::connect((host.as_str(), port)).await.map_err(russh::Error::IO)?;
+        let _ = copy_bidirectional(&mut remote, &mut local).await;
+        Ok(())
+    }
+
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<russh::client::Msg>,
+        reply: russh::client::ChannelOpenHandle,
+        _session: &mut russh::client::Session,
+    ) -> std::result::Result<(), Self::Error> {
+        let Some(socket) = std::env::var_os("SSH_AUTH_SOCK") else {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        };
+        reply.accept().await;
+        let mut remote = channel.into_stream();
+        #[cfg(unix)]
+        let mut agent = match tokio::net::UnixStream::connect(socket).await { Ok(stream) => stream, Err(error) => { return Err(russh::Error::IO(error)); } };
+        #[cfg(windows)]
+        let mut agent = match tokio::net::windows::named_pipe::ClientOptions::new().open(socket) { Ok(stream) => stream, Err(error) => { return Err(russh::Error::IO(error)); } };
+        #[cfg(not(any(unix, windows)))]
+        { let _ = socket; return Ok(()); }
+        let _ = tokio::io::copy_bidirectional(&mut remote, &mut agent).await;
+        Ok(())
     }
 }

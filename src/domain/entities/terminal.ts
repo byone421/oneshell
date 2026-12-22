@@ -22,3 +22,28 @@ export interface TerminalTab {
   kind: 'ssh' | 'local';
   localShell?: 'cmd' | 'powerShell' | 'default';
 }
+
+export interface TerminalCommandBlock {
+  id: string;
+  command: string;
+  output: string;
+  startedAt: number;
+  endedAt: number | null;
+  exitCode: number | null;
+  serverId: string;
+  terminalTabId: string;
+  duration: number | null;
+  collapsed: boolean;
+  truncated: boolean;
+  interruption: string | null;
+  status: 'running' | 'success' | 'failed';
+}
+
+export type ShellIntegrationStatus = 'inactive' | 'starting' | 'ready' | 'unsupported' | 'closed';
+export interface CommandBlockSnapshot {
+  blocks: readonly TerminalCommandBlock[];
+  integration: ShellIntegrationStatus;
+  message: string | null;
+  shell: string | null;
+  runningId: string | null;
+}

@@ -35,6 +35,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .manage(state::ExitState(exiting.clone()))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(state::AppState {
             app_name: "OneShell",
         })
@@ -71,6 +72,10 @@ pub fn run() {
                 sessions.clone(),
                 db.clone(),
             );
+            app.manage(application::use_cases::ssh_config::SshConfigApplication {
+                servers: db.clone(),
+                config: Arc::new(infrastructure::ssh::config::NativeSshConfigStore),
+            });
             let sftp_files = Arc::new(infrastructure::sftp::SftpManager::new(
                 sessions.clone(),
                 Arc::new(infrastructure::sftp::SessionTransferHistory::new(
@@ -112,6 +117,9 @@ pub fn run() {
                 terminals: Arc::new(infrastructure::ssh::terminal::TerminalManager::new(
                     sessions.clone(),
                 )),
+            });
+            app.manage(application::use_cases::terminal::TextFileExportApplication {
+                exporter: Arc::new(infrastructure::local_files::NativeTextFileExporter),
             });
             app.manage(LocalTerminalApplication {
                 terminals: Arc::new(infrastructure::local_terminal::LocalTerminalManager::new()),
@@ -159,15 +167,23 @@ pub fn run() {
             interfaces::commands::monitor::monitor_stop,
             interfaces::commands::services::services_list,
             interfaces::commands::services::services_act,
+            interfaces::commands::services::services_logs,
             interfaces::commands::ssh::server_list,
             interfaces::commands::ssh::connection_history_list,
             interfaces::commands::ssh::connection_history_clear,
             interfaces::commands::ssh::server_save,
             interfaces::commands::ssh::server_delete,
+            interfaces::commands::ssh::server_reorder,
             interfaces::commands::ssh::ssh_connect,
+            interfaces::commands::ssh::ssh_test_connection,
             interfaces::commands::ssh::ssh_disconnect,
             interfaces::commands::ssh::ssh_get_status,
             interfaces::commands::ssh::ssh_list_sessions,
+            interfaces::commands::ssh::ssh_forward_start,
+            interfaces::commands::ssh::ssh_forward_stop,
+            interfaces::commands::ssh::ssh_forward_list,
+            interfaces::commands::ssh_config::ssh_config_import,
+            interfaces::commands::ssh_config::ssh_config_export,
             interfaces::commands::ssh::ssh_confirm_host_key,
             interfaces::commands::ssh::ssh_server_host_key,
             interfaces::commands::ssh::ssh_forget_host_key,
@@ -176,6 +192,7 @@ pub fn run() {
             interfaces::commands::terminal::terminal_resize,
             interfaces::commands::terminal::terminal_ack,
             interfaces::commands::terminal::terminal_close,
+            interfaces::commands::terminal::terminal_export_text,
             interfaces::commands::terminal::local_terminal_open,
             interfaces::commands::terminal::local_terminal_write,
             interfaces::commands::terminal::local_terminal_resize,

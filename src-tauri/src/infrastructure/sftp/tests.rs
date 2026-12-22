@@ -461,6 +461,8 @@ impl Fixture {
                     private_key_path: None,
                     passphrase_ref: None,
                     connect_timeout: Duration::from_secs(10),
+                    ssh_options: SshAdvancedOptions::default(),
+                    proxy_jump: None,
                 },
                 SshSecrets {
                     password: Some(zeroize::Zeroizing::new("test".into())),

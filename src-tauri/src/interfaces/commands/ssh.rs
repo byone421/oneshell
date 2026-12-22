@@ -39,12 +39,23 @@ pub async fn server_delete(app: State<'_, SshApplication>, server_id: String) ->
     app.delete_server(&server_id).await
 }
 #[tauri::command]
+pub async fn server_reorder(app: State<'_, SshApplication>, ids: Vec<String>) -> Result<Vec<Server>> {
+    app.reorder_servers(ids).await
+}
+#[tauri::command]
 pub async fn ssh_connect(
     app: State<'_, SshApplication>,
     server_id: String,
     session_id: String,
 ) -> Result<SshSession> {
     ConnectServerUseCase::execute(&app, &server_id, &session_id).await
+}
+#[tauri::command]
+pub async fn ssh_test_connection(
+    app: State<'_, SshApplication>,
+    input: TestConnection,
+) -> Result<bool> {
+    app.test_connection(input).await
 }
 #[tauri::command]
 pub async fn ssh_disconnect(app: State<'_, SshApplication>, session_id: String) -> Result<()> {
@@ -60,6 +71,32 @@ pub async fn ssh_get_status(
 #[tauri::command]
 pub async fn ssh_list_sessions(app: State<'_, SshApplication>) -> Result<Vec<SshSession>> {
     Ok(ListActiveSessionsUseCase::execute(&app).await)
+}
+
+#[tauri::command]
+pub async fn ssh_forward_start(
+    app: State<'_, SshApplication>,
+    session_id: String,
+    spec: ForwardSpec,
+) -> Result<ForwardRuntime> {
+    app.start_forward(&session_id, spec).await
+}
+
+#[tauri::command]
+pub async fn ssh_forward_stop(
+    app: State<'_, SshApplication>,
+    session_id: String,
+    forward_id: String,
+) -> Result<()> {
+    app.stop_forward(&session_id, &forward_id).await
+}
+
+#[tauri::command]
+pub async fn ssh_forward_list(
+    app: State<'_, SshApplication>,
+    session_id: String,
+) -> Result<Vec<ForwardRuntime>> {
+    app.list_forwards(&session_id).await
 }
 #[tauri::command]
 pub async fn ssh_confirm_host_key(

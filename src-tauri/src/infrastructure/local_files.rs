@@ -1,6 +1,7 @@
 use crate::domain::{
     sftp::file_name,
     ssh::{Result, SshError},
+    terminal::TextFileExporter,
     upload::*,
 };
 use async_trait::async_trait;
@@ -15,6 +16,31 @@ use std::{
 pub struct NativeLocalFiles {
     pub home: PathBuf,
 }
+
+pub struct NativeTextFileExporter;
+
+#[async_trait]
+impl TextFileExporter for NativeTextFileExporter {
+    async fn save(&self, file_name: &str, contents: String) -> Result<bool> {
+        let Some(file) = rfd::AsyncFileDialog::new()
+            .set_file_name(file_name)
+            .add_filter("Text file", &["txt"])
+            .save_file()
+            .await
+        else {
+            return Ok(false);
+        };
+        let path = file.path().to_path_buf();
+        tokio::fs::write(&path, contents)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "Text export failed");
+                SshError::InvalidInput("无法保存导出文件，请检查路径及权限".into())
+            })?;
+        Ok(true)
+    }
+}
+
 pub struct TauriUploadEvents(pub tauri::AppHandle);
 impl UploadEvents for TauriUploadEvents {
     fn emit(&self, batch: &UploadBatch) {

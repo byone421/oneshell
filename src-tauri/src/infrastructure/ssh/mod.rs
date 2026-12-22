@@ -1,4 +1,5 @@
 pub mod client;
+pub mod config;
 pub mod handler;
 pub mod host_key;
 #[cfg(test)]

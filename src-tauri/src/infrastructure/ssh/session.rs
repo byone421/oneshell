@@ -8,6 +8,9 @@ pub struct Session {
     pub inner: Mutex<SessionInner>,
     pub connection: Mutex<()>,
     pub cancel: CancellationToken,
+    pub forwardings: Mutex<std::collections::HashMap<String, ForwardRuntime>>,
+    pub forward_cancels: Mutex<std::collections::HashMap<String, CancellationToken>>,
+    pub forward_agent: std::sync::atomic::AtomicBool,
 }
 pub struct SessionInner {
     pub info: SshSession,
@@ -38,6 +41,9 @@ impl Session {
                     error: None,
                 },
             }),
+            forwardings: Mutex::new(std::collections::HashMap::new()),
+            forward_cancels: Mutex::new(std::collections::HashMap::new()),
+            forward_agent: std::sync::atomic::AtomicBool::new(false),
         }
     }
     pub async fn publish(&self, status: SshConnectionStatus, events: &dyn SshEvents) {

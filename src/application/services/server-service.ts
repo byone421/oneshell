@@ -8,11 +8,18 @@ export interface ServerService {
 
 export function createServerService(): ServerService {
   const now = () => new Date().toISOString();
+  const defaultSshOptions = () => ({
+    proxyMode: 'direct' as const,
+    proxyJumpServerIds: [],
+    forwardAgent: false,
+    forwardingProfiles: []
+  });
   const makeServer = (values: ServerFormValues, id: string): Server => ({
     name: values.name, host: values.host, port: values.port, username: values.username,
     authType: values.authType, privateKeyPath: values.privateKeyPath,
     groupId: values.groupId, remark: values.remark,
     sftpLocalPath: values.sftpLocalPath, sftpRemotePath: values.sftpRemotePath,
+    sshOptions: values.sshOptions ?? defaultSshOptions(),
     id,
     sortOrder: 0,
     createdAt: now(),

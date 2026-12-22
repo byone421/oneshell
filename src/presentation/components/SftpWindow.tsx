@@ -7,6 +7,7 @@ import { useRemoteDirectoryStore } from '@/presentation/stores/remote-directory-
 import { errorMessage, isDesktop } from '@/infrastructure/api/ssh-api';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { emit } from '@tauri-apps/api/event';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useSftpSettings, type SftpPosition } from '@/presentation/stores/sftp-settings-store';
 import { exchangeSftpWorkspace, windowApi } from '@/infrastructure/api/window-api';
 import { restoreSftpWorkspace } from '@/presentation/stores/sftp-directory-workspace';
@@ -26,7 +27,7 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [theme] = useTheme();
-  const { position, setPosition } = useSftpSettings();
+  const { position, setPosition, paneView, cyclePaneView } = useSftpSettings();
   const move = async (next: SftpPosition) => {
     if (next === 'window' || locked || moving || !ready) return;
     if (useTransferStore.getState().downloads.length) { setError(t('请先处理待确认或失败的下载，再移动窗口。')); return; }
@@ -76,10 +77,16 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
     const target = event.target;
     if (!(target instanceof Element) || !target.closest('input, textarea, select, [contenteditable="true"]')) event.preventDefault();
   }}>
-    <div className="panel-heading"><span className="panel-title">{t('文件')} · {server?.name ?? 'SFTP'}</span><div className="sftp-position" role="group" aria-label={t('文件面板位置')}>
-      <button aria-pressed={position === 'right'} disabled={!ready || locked || moving} onClick={() => void move('right')}>{t('右侧')}</button>
-      <button aria-pressed={position === 'bottom'} disabled={!ready || locked || moving} onClick={() => void move('bottom')}>{t('下方')}</button>
-      <button aria-pressed={position === 'window'} disabled={!ready || locked || moving} onClick={() => void move('window')}>{t('新窗口')}</button>
+    <div className="panel-heading"><span className="panel-title">{t('文件')} · {server?.name ?? 'SFTP'}</span><div className="sftp-dock-controls">
+      <button className="tool-toggle sftp-local-toggle" disabled={!ready || locked || moving} onClick={cyclePaneView}>
+        {paneView === 'both' ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+        {t(paneView === 'both' ? '仅远程' : paneView === 'remote' ? '仅本地' : '全部')}
+      </button>
+      <div className="sftp-position" role="group" aria-label={t('文件面板位置')}>
+        <button aria-pressed={position === 'right'} disabled={!ready || locked || moving} onClick={() => void move('right')}>{t('右侧')}</button>
+        <button aria-pressed={position === 'bottom'} disabled={!ready || locked || moving} onClick={() => void move('bottom')}>{t('下方')}</button>
+        <button aria-pressed={position === 'window'} disabled={!ready || locked || moving} onClick={() => void move('window')}>{t('新窗口')}</button>
+      </div>
     </div></div>
     {error && <p className="sftp-error" role="alert">{t(error)}</p>}
     {ready && <SftpPanel closeRef={panel} onInteractionLockChange={setLocked} standalone sessionId={sessionId} servers={servers} queueHeight={queueHeight} onQueueHeight={setQueueHeight} />}

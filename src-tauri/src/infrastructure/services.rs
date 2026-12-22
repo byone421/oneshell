@@ -193,6 +193,21 @@ impl ServiceManager for SshServiceManager {
             }))
         }
     }
+
+    async fn logs(&self, session_id: &str, service: &str) -> Result<String> {
+        let (stdout, stderr, status) = self.run(
+            session_id,
+            format!("/bin/sh -c 'exec journalctl --no-pager --output=short-iso --lines=500 --unit=\"{service}\"'"),
+        ).await?;
+        if status != 0 {
+            return Err(SshError::ServiceError(if stderr.trim().is_empty() {
+                "无法读取服务日志。".into()
+            } else {
+                stderr.trim().into()
+            }));
+        }
+        Ok(if stderr.trim().is_empty() { stdout } else { format!("{stderr}\n{stdout}") })
+    }
 }
 
 #[cfg(test)]

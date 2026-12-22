@@ -16,9 +16,8 @@ impl ServicesApplication {
         self.services.list(session_id).await
     }
 
-    pub async fn act(&self, session_id: &str, action: &str, service: &str) -> Result<()> {
+    fn validate_service(session_id: &str, service: &str) -> Result<()> {
         if session_id.is_empty()
-            || !matches!(action, "start" | "stop" | "restart")
             || !service.ends_with(".service")
             || service.len() > 255
             || service.starts_with('-')
@@ -33,6 +32,19 @@ impl ServicesApplication {
         {
             return Err(SshError::InvalidInput("服务操作参数无效".into()));
         }
+        Ok(())
+    }
+
+    pub async fn act(&self, session_id: &str, action: &str, service: &str) -> Result<()> {
+        Self::validate_service(session_id, service)?;
+        if !matches!(action, "start" | "stop" | "restart") {
+            return Err(SshError::InvalidInput("服务操作参数无效".into()));
+        }
         self.services.act(session_id, action, service).await
+    }
+
+    pub async fn logs(&self, session_id: &str, service: &str) -> Result<String> {
+        Self::validate_service(session_id, service)?;
+        self.services.logs(session_id, service).await
     }
 }

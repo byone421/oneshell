@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Server, SshError, SshGateway, SshSession } from '@/domain/entities/server';
+import type { ForwardRuntime, ForwardSpec, Server, SshConfigImportResult, SshConnectionTestInput, SshError, SshGateway, SshSession, SshForwardingGateway } from '@/domain/entities/server';
 import type { ServerFormValues } from '@/application/dto/server-form';
 
 export const isDesktop = () => '__TAURI_INTERNALS__' in window;
@@ -9,6 +9,7 @@ function desktop() {
 }
 
 export const sshGateway: SshGateway = {
+  async testConnection(input: SshConnectionTestInput) { desktop(); return invoke<boolean>('ssh_test_connection', { input }); },
   async connect(serverId, sessionId) { desktop(); return invoke('ssh_connect', { serverId, sessionId }); },
   async disconnect(sessionId) { desktop(); return invoke('ssh_disconnect', { sessionId }); },
   async getStatus(sessionId) { desktop(); return invoke('ssh_get_status', { sessionId }); },
@@ -28,8 +29,17 @@ export const sshGateway: SshGateway = {
   }
 };
 
+export const sshForwardingGateway: SshForwardingGateway = {
+  async start(sessionId: string, spec: ForwardSpec) { desktop(); return invoke<ForwardRuntime>('ssh_forward_start', { sessionId, spec }); },
+  async stop(sessionId: string, forwardId: string) { desktop(); return invoke<void>('ssh_forward_stop', { sessionId, forwardId }); },
+  async list(sessionId: string) { desktop(); return invoke<ForwardRuntime[]>('ssh_forward_list', { sessionId }); }
+};
+export async function importSshConfig() { desktop(); return invoke<SshConfigImportResult>('ssh_config_import'); }
+export async function exportSshConfig() { desktop(); return invoke<void>('ssh_config_export'); }
+
 export const listServers = () => invoke<Server[]>('server_list');
 export const deleteServer = (serverId: string) => invoke<void>('server_delete', { serverId });
+export const reorderServers = (ids: string[]) => invoke<Server[]>('server_reorder', { ids });
 export function saveServer(server: Server, values: ServerFormValues) {
   desktop();
   return invoke<Server>('server_save', { input: { server,

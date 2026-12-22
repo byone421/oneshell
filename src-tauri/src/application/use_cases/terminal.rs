@@ -8,6 +8,19 @@ pub struct TerminalApplication {
     pub terminals: Arc<dyn Terminals>,
 }
 
+pub struct TextFileExportApplication {
+    pub exporter: Arc<dyn TextFileExporter>,
+}
+
+impl TextFileExportApplication {
+    pub async fn save(&self, file_name: &str, contents: String) -> Result<bool> {
+        if file_name.trim().is_empty() || contents.len() > 16 * 1024 * 1024 {
+            return Err(SshError::InvalidInput("导出文件名无效或内容超过 16 MiB".into()));
+        }
+        self.exporter.save(file_name, contents).await
+    }
+}
+
 pub struct LocalTerminalApplication {
     pub terminals: Arc<dyn LocalTerminals>,
 }

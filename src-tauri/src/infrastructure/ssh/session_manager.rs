@@ -5,7 +5,7 @@ use super::{
 use crate::domain::ssh::*;
 use async_trait::async_trait;
 use std::{collections::HashMap, sync::Arc, time::Duration};
-use tokio::sync::RwLock;
+use tokio::{io::{copy_bidirectional, AsyncReadExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, sync::RwLock};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub struct SessionManager {
@@ -33,6 +33,103 @@ impl SessionManager {
             .get(id)
             .cloned()
             .ok_or(SshError::SessionClosed)
+    }
+
+    async fn forward_handle(&self, session_id: &str) -> Result<(Arc<Session>, Arc<russh::client::Handle<super::handler::Handler>>)> {
+        let session = self.entry(session_id).await?;
+        let handle = session.inner.lock().await.handle.clone().ok_or(SshError::SessionClosed)?;
+        Ok((session, handle))
+    }
+}
+
+async fn socks5(mut socket: TcpStream, handle: Arc<russh::client::Handle<super::handler::Handler>>, origin: String) -> Result<()> {
+    let version = socket.read_u8().await.map_err(|_| SshError::ForwardError)?;
+    if version != 5 { return Err(SshError::ForwardInvalid("仅支持 SOCKS5".into())); }
+    let methods = socket.read_u8().await.map_err(|_| SshError::ForwardError)? as usize;
+    let mut offered = vec![0u8; methods];
+    socket.read_exact(&mut offered).await.map_err(|_| SshError::ForwardError)?;
+    if !offered.contains(&0) { socket.write_all(&[5, 0xff]).await.ok(); return Err(SshError::ForwardInvalid("SOCKS5 客户端不支持无认证模式".into())); }
+    socket.write_all(&[5, 0]).await.map_err(|_| SshError::ForwardError)?;
+    let mut request = [0u8; 4]; socket.read_exact(&mut request).await.map_err(|_| SshError::ForwardError)?;
+    if request[0] != 5 || request[1] != 1 { socket.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]).await.ok(); return Err(SshError::ForwardInvalid("仅支持 SOCKS5 CONNECT".into())); }
+    let (host, port) = match request[3] {
+        1 => { let mut bytes = [0u8; 4]; socket.read_exact(&mut bytes).await.map_err(|_| SshError::ForwardError)?; (std::net::Ipv4Addr::from(bytes).to_string(), socket.read_u16().await.map_err(|_| SshError::ForwardError)?) },
+        3 => { let len = socket.read_u8().await.map_err(|_| SshError::ForwardError)? as usize; let mut bytes = vec![0u8; len]; socket.read_exact(&mut bytes).await.map_err(|_| SshError::ForwardError)?; (String::from_utf8(bytes).map_err(|_| SshError::ForwardInvalid("SOCKS5 主机名无效".into()))?, socket.read_u16().await.map_err(|_| SshError::ForwardError)?) },
+        4 => { let mut bytes = [0u8; 16]; socket.read_exact(&mut bytes).await.map_err(|_| SshError::ForwardError)?; (std::net::Ipv6Addr::from(bytes).to_string(), socket.read_u16().await.map_err(|_| SshError::ForwardError)?) },
+        _ => { socket.write_all(&[5, 8, 0, 1, 0, 0, 0, 0, 0, 0]).await.ok(); return Err(SshError::ForwardInvalid("SOCKS5 地址类型无效".into())); }
+    };
+    let channel = handle.channel_open_direct_tcpip(host, u32::from(port), origin, 0).await.map_err(|_| SshError::ForwardError)?;
+    socket.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.map_err(|_| SshError::ForwardError)?;
+    let mut remote = channel.into_stream();
+    copy_bidirectional(&mut socket, &mut remote).await.map_err(|_| SshError::ForwardError)?;
+    Ok(())
+}
+
+async fn direct_forward(mut socket: TcpStream, handle: Arc<russh::client::Handle<super::handler::Handler>>, spec: ForwardSpec) -> Result<()> {
+    let host = spec.destination_host.ok_or_else(|| SshError::ForwardInvalid("缺少目标主机".into()))?;
+    let port = spec.destination_port.ok_or_else(|| SshError::ForwardInvalid("缺少目标端口".into()))?;
+    let channel = handle.channel_open_direct_tcpip(host, u32::from(port), spec.bind_address, u32::from(spec.bind_port)).await.map_err(|_| SshError::ForwardError)?;
+    let mut remote = channel.into_stream();
+    copy_bidirectional(&mut socket, &mut remote).await.map_err(|_| SshError::ForwardError)?;
+    Ok(())
+}
+
+impl SessionManager {
+    async fn forward_start(&self, session_id: &str, spec: ForwardSpec) -> Result<ForwardRuntime> {
+        if spec.id.trim().is_empty() || spec.bind_address.trim().is_empty() || (spec.kind != ForwardKind::Dynamic && (spec.destination_host.as_deref().unwrap_or("").is_empty() || spec.destination_port.is_none())) {
+            return Err(SshError::ForwardInvalid("端口转发配置无效".into()));
+        }
+        let (session, handle) = self.forward_handle(session_id).await?;
+        if session.forwardings.lock().await.contains_key(&spec.id) { return Err(SshError::ForwardInvalid("转发 ID 已存在".into())); }
+        let token = session.cancel.child_token();
+        let mut runtime = ForwardRuntime { id: spec.id.clone(), session_id: session_id.into(), kind: spec.kind.clone(), bind_address: spec.bind_address.clone(), bind_port: spec.bind_port, destination_host: spec.destination_host.clone(), destination_port: spec.destination_port, auto_start: spec.auto_start, status: "starting".into(), error: None };
+        match spec.kind {
+            ForwardKind::Local | ForwardKind::Dynamic => {
+                let listener = TcpListener::bind((spec.bind_address.as_str(), spec.bind_port)).await.map_err(|_| SshError::ForwardError)?;
+                runtime.bind_port = listener.local_addr().map_err(|_| SshError::ForwardError)?.port();
+                runtime.status = "running".into();
+                session.forwardings.lock().await.insert(runtime.id.clone(), runtime.clone());
+                session.forward_cancels.lock().await.insert(runtime.id.clone(), token.clone());
+                let id = runtime.id.clone(); let origin = runtime.bind_address.clone();
+                let dynamic = spec.kind == ForwardKind::Dynamic;
+                tokio::spawn(async move {
+                    loop {
+                        tokio::select! {
+                            _ = token.cancelled() => break,
+                            accepted = listener.accept() => {
+                                let Ok((socket, _)) = accepted else { break; };
+                                let h = handle.clone(); let origin = origin.clone(); let spec = spec.clone();
+                                tokio::spawn(async move { let _ = if dynamic { socks5(socket, h, origin).await } else { direct_forward(socket, h, spec).await }; });
+                            }
+                        }
+                    }
+                    let mut forwardings = session.forwardings.lock().await;
+                    if let Some(item) = forwardings.get_mut(&id) { item.status = "stopped".into(); }
+                });
+            }
+            ForwardKind::Remote => {
+                let port = handle.tcpip_forward(spec.bind_address.clone(), u32::from(spec.bind_port)).await.map_err(|_| SshError::ForwardError)?;
+                runtime.bind_port = u16::try_from(port).map_err(|_| SshError::ForwardError)?;
+                runtime.status = "running".into();
+                session.forwardings.lock().await.insert(runtime.id.clone(), runtime.clone());
+                session.forward_cancels.lock().await.insert(runtime.id.clone(), token);
+            }
+        }
+        Ok(runtime)
+    }
+
+    async fn forward_stop(&self, session_id: &str, forward_id: &str) -> Result<()> {
+        let (session, handle) = self.forward_handle(session_id).await?;
+        let runtime = session.forwardings.lock().await.remove(forward_id).ok_or(SshError::ForwardInvalid("转发不存在".into()))?;
+        if let Some(token) = session.forward_cancels.lock().await.remove(forward_id) { token.cancel(); }
+        if runtime.kind == ForwardKind::Remote { let _ = handle.cancel_tcpip_forward(runtime.bind_address, u32::from(runtime.bind_port)).await; }
+        Ok(())
+    }
+
+    async fn forward_list(&self, session_id: &str) -> Result<Vec<ForwardRuntime>> {
+        let session = self.entry(session_id).await?;
+        let values = session.forwardings.lock().await.values().cloned().collect();
+        Ok(values)
     }
 }
 
@@ -79,6 +176,8 @@ impl SshSessions for SessionManager {
         options: SshConnectionOptions,
         secrets: SshSecrets,
     ) -> Result<SshSession> {
+        let auto_forwards = options.ssh_options.forwarding_profiles.clone();
+        let forward_agent = options.ssh_options.forward_agent;
         let entry = self.entry(id).await?;
         let _connection = entry.connection.lock().await;
         if entry.cancel.is_cancelled() {
@@ -113,10 +212,16 @@ impl SshSessions for SessionManager {
                 }
                 inner.handle = Some(Arc::new(handle));
                 inner.info.connected_at = Some(now());
+                entry.forward_agent.store(forward_agent, std::sync::atomic::Ordering::Release);
             }
             entry
                 .publish(SshConnectionStatus::Connected, self.events.as_ref())
                 .await;
+            for spec in auto_forwards.into_iter().filter(|spec| spec.auto_start) {
+                if let Err(error) = self.forward_start(id, spec).await {
+                    tracing::warn!(%error, "Automatic SSH forwarding failed");
+                }
+            }
             let monitor = entry.clone();
             let events = self.events.clone();
             self.tasks.spawn(async move {
@@ -148,6 +253,38 @@ impl SshSessions for SessionManager {
         let result = self.get(id).await;
         drop(token);
         result
+    }
+
+    async fn test_connection(
+        &self,
+        options: SshConnectionOptions,
+        secrets: SshSecrets,
+    ) -> Result<bool> {
+        let _task = self.tasks.token();
+        let id = uuid::Uuid::new_v4().to_string();
+        let session = Arc::new(Session::new(
+            &id,
+            "connection-test",
+            self.cancel.child_token(),
+        ));
+        let _cancel = session.cancel.clone().drop_guard();
+        match client::connect(
+            options,
+            secrets,
+            session,
+            self.hosts.clone(),
+            self.events.clone(),
+        )
+        .await?
+        {
+            Some(handle) => {
+                let _ = handle
+                    .disconnect(russh::Disconnect::ByApplication, "Connection test complete", "")
+                    .await;
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 
     async fn take_pending_host(&self, id: &str) -> Result<HostKey> {
@@ -215,6 +352,15 @@ impl SshSessions for SessionManager {
         }
         result.sort_by(|a, b| a.session_id.cmp(&b.session_id));
         result
+    }
+    async fn forward_start(&self, session_id: &str, spec: ForwardSpec) -> Result<ForwardRuntime> {
+        SessionManager::forward_start(self, session_id, spec).await
+    }
+    async fn forward_stop(&self, session_id: &str, forward_id: &str) -> Result<()> {
+        SessionManager::forward_stop(self, session_id, forward_id).await
+    }
+    async fn forward_list(&self, session_id: &str) -> Result<Vec<ForwardRuntime>> {
+        SessionManager::forward_list(self, session_id).await
     }
     async fn shutdown(&self) {
         self.cancel.cancel();

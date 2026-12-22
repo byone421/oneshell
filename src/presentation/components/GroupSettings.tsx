@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import { useServerStore } from '@/presentation/stores/server-store';
 import { errorMessage, isDesktop } from '@/infrastructure/api/ssh-api';
 import { GroupEditor } from './GroupEditor';
+import { GroupCreateDialog } from './GroupCreateDialog';
 import { useI18n } from '@/presentation/i18n';
 
 export function GroupSettings() {
@@ -23,7 +24,7 @@ export function GroupSettings() {
   return <section className="group-settings" aria-label={t('服务器分组管理')}>
     <div className="group-settings-heading"><div><h3>{t('服务器分组')}</h3><p>{t('用名称和颜色区分服务器。删除分组后，服务器移至“未分组”。')}</p></div><button className="secondary-button" disabled={locked} onClick={() => { setError(null); setEditor('new'); }}><Plus size={14} />{t('新增分组')}</button></div>
     {!isDesktop() && <p className="form-note">{t('浏览器预览中的修改仅在当前页面有效。')}</p>}
-    {editor === 'new' && <GroupEditor onSave={async (input) => { await addGroup(input); setEditor(null); }} onCancel={() => setEditor(null)} />}
+    {editor === 'new' && <GroupCreateDialog onSave={async (input) => { await addGroup(input); setEditor(null); }} onCancel={() => setEditor(null)} />}
     <div className="group-settings-list">
       {groups.map((group) => <div className="group-settings-item" key={group.id}>
         <div className="group-settings-row"><span className="group-color-dot" style={{ backgroundColor: group.color }} aria-hidden="true" /><strong title={group.name}>{group.name}</strong><span className="group-server-count">{servers.filter((server) => server.groupId === group.id).length} {t('台服务器')}</span><button className="secondary-button" disabled={locked} aria-label={`${t('编辑')} ${group.name}`} onClick={() => { setError(null); setEditor(group.id); }}>{t('编辑')}</button><button className="danger-button" disabled={locked} aria-label={`${t('删除')} ${group.name}`} onClick={() => { setError(null); setConfirm(group.id); }}>{t('删除')}</button></div>
