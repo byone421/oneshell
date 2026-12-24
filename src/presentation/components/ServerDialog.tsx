@@ -112,9 +112,9 @@ export function ServerDialog({ initial, editing, serverId, onClose, onSave, onDe
           <ServerField icon={LockKeyhole} label={t('私钥口令（可选）')}><input type="password" autoComplete="new-password" disabled={!isDesktop() || values.deletePassphrase} value={values.passphrase ?? ''} onChange={(event) => set('passphrase', event.target.value)} placeholder={t(editing ? '留空保留已保存口令' : '未加密私钥可留空')} /></ServerField>
           {editing && <label className="checkbox-field server-dialog-checkbox"><input type="checkbox" checked={values.deletePassphrase ?? false} onChange={(event) => set('deletePassphrase', event.target.checked)} />{t('删除已保存的私钥口令')}</label>}
         </>}
-        <ServerField icon={Folder} label={t('SFTP 本地初始目录')}><input value={values.sftpLocalPath ?? ''} onChange={(event) => set('sftpLocalPath', event.target.value)} placeholder={t('例如：/home/user')} /></ServerField>
-        <ServerField icon={Folder} label={t('SFTP 远程初始目录')}><input value={values.sftpRemotePath ?? ''} onChange={(event) => set('sftpRemotePath', event.target.value)} placeholder={t('例如：/home/user')} /></ServerField>
-        <p className="form-note server-dialog-note"><Info size={14} aria-hidden="true" />{t('初始目录请填写绝对路径；路径无效、不存在或无法读取时，自动打开默认目录。')}</p>
+        <ServerField icon={Folder} label={t('SFTP 本地初始目录')}><textarea rows={2} value={values.sftpLocalPaths ?? ''} onChange={(event) => set('sftpLocalPaths', event.target.value)} placeholder={t('每行一个路径，例如：/home/user')} /></ServerField>
+        <ServerField icon={Folder} label={t('SFTP 远程初始目录')}><textarea rows={2} value={values.sftpRemotePaths ?? ''} onChange={(event) => set('sftpRemotePaths', event.target.value)} placeholder={t('每行一个路径，例如：/home/user')} /></ServerField>
+        <p className="form-note server-dialog-note"><Info size={14} aria-hidden="true" />{t('初始目录请每行填写一个绝对路径；路径无效、不存在或无法读取时，自动打开默认目录。')}</p>
         <ServerField icon={FileText} label={t('备注')} className="full-field"><textarea value={values.remark} onChange={(event) => set('remark', event.target.value)} rows={2} maxLength={200} placeholder={t('请输入备注信息（可选）')} /><span className="server-dialog-character-count">{values.remark.length}/200</span></ServerField>
       </div>
       <section className="server-advanced-section">

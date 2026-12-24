@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use zeroize::Zeroizing;
 
 #[derive(Debug, thiserror::Error, Clone, Serialize)]
@@ -196,6 +196,35 @@ pub struct SshAdvancedOptions {
 
 fn default_true() -> bool { true }
 
+fn deserialize_paths<'de, D>(deserializer: D) -> std::result::Result<Vec<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum StoredPaths {
+        Many(Vec<String>),
+        One(String),
+        Null,
+    }
+    let paths = StoredPaths::deserialize(deserializer)?;
+    Ok(match paths {
+        StoredPaths::Many(paths) => paths,
+        StoredPaths::One(path) => vec![path],
+        StoredPaths::Null => Vec::new(),
+    })
+}
+
+fn normalize_paths(paths: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::new();
+    for path in paths.into_iter().map(|path| path.trim().to_owned()).filter(|path| !path.is_empty()) {
+        if !normalized.contains(&path) {
+            normalized.push(path);
+        }
+    }
+    normalized
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Server {
@@ -212,8 +241,10 @@ pub struct Server {
     pub pending_credential_deletions: Vec<String>,
     pub group_id: Option<String>,
     pub remark: Option<String>,
-    pub sftp_local_path: Option<String>,
-    pub sftp_remote_path: Option<String>,
+    #[serde(default, alias = "sftpLocalPath", deserialize_with = "deserialize_paths")]
+    pub sftp_local_paths: Vec<String>,
+    #[serde(default, alias = "sftpRemotePath", deserialize_with = "deserialize_paths")]
+    pub sftp_remote_paths: Vec<String>,
     pub sort_order: i32,
     pub created_at: String,
     pub updated_at: String,
@@ -226,6 +257,8 @@ impl Server {
         self.host = self.host.trim().to_lowercase();
         self.name = self.name.trim().into();
         self.username = self.username.trim().into();
+        self.sftp_local_paths = normalize_paths(std::mem::take(&mut self.sftp_local_paths));
+        self.sftp_remote_paths = normalize_paths(std::mem::take(&mut self.sftp_remote_paths));
         if self.id.is_empty()
             || self.name.is_empty()
             || self.host.is_empty()

@@ -45,6 +45,9 @@ export function TerminalView({ tab, theme, terminalTheme, number, active, visibl
   const commandInput = useRef<HTMLTextAreaElement>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; selection: string } | null>(null);
   const [canSend, setCanSend] = useState(false);
+  const [hostingActive, setHostingActive] = useState(false);
+  const [hostingWarning, setHostingWarning] = useState<string | null>(null);
+  const [channelClosed, setChannelClosed] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [generation, setGeneration] = useState(0);
   const [showCommandBlocks, setShowCommandBlocks] = useState(false);
@@ -87,7 +90,7 @@ export function TerminalView({ tab, theme, terminalTheme, number, active, visibl
     let closed = false;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
     let lastSize = '';
-    const info = { sessionId: tab.sessionId, channelId: crypto.randomUUID(), ...(tab.kind === 'local' ? { localShell: tab.localShell ?? 'default' } : {}) };
+    const info = { sessionId: tab.sessionId, channelId: crypto.randomUUID(), ...(tab.kind === 'local' ? { localShell: tab.localShell ?? 'default' } : {}), ...(tab.kind === 'ssh' && tab.hostedSession ? { hostedSession: tab.hostedSession } : {}) };
     const terminal = new Terminal({
       cursorBlink: true, fontSize: 14, fontFamily: 'Cascadia Code, Consolas, Menlo, monospace', scrollback: 5000,
       allowProposedApi: true, theme: terminalPalette
@@ -123,11 +126,11 @@ export function TerminalView({ tab, theme, terminalTheme, number, active, visibl
     fit();
     const observer = new ResizeObserver(fit);
     observer.observe(container);
-    setError(null); setStatus('正在打开终端…'); setCanSend(false);
+    setError(null); setHostingWarning(null); setHostingActive(false); setChannelClosed(false); setStatus('正在打开终端…'); setCanSend(false);
     void useCases.open(info, { cols: terminal.cols, rows: terminal.rows }, (packet) => {
       if (disposed || packet.sessionId !== info.sessionId || packet.channelId !== info.channelId) return;
       if (packet.closed) {
-        closed = true; input.dispose(); setCanSend(false);
+        closed = true; input.dispose(); setCanSend(false); setChannelClosed(true); setHostingActive(false);
         blockSession.close(packet.error ?? '终端连接已关闭');
         setStatus(packet.exitCode === null ? '终端已关闭' : `Shell 已退出（${packet.exitCode}）`);
         if (packet.error) setError(packet.error);
@@ -147,8 +150,10 @@ export function TerminalView({ tab, theme, terminalTheme, number, active, visibl
       terminal.write(bytes, () => {
         if (!disposed) void useCases.acknowledge(info, packet.sequence).catch((e: unknown) => { if (!closed) fail(e); });
       });
-    }).then(() => {
+    }).then((opened) => {
       if (disposed) { void useCases.close(info).catch(() => {}); return; }
+      setHostingWarning(opened.hostingWarning ?? null);
+      setHostingActive(Boolean(opened.hostedSession));
       ready = true;
       if (!closed) {
         setStatus('已连接'); setCanSend(true); fit();
@@ -166,7 +171,7 @@ export function TerminalView({ tab, theme, terminalTheme, number, active, visibl
       runtime.current = null;
       void useCases.close(info).catch(() => {});
     };
-  }, [tab.sessionId, tab.kind, tab.localShell, generation, blockSession]);
+  }, [tab.sessionId, tab.kind, tab.localShell, tab.hostedSession?.tool, tab.hostedSession?.name, generation, blockSession]);
 
   useEffect(() => {
     if (runtime.current) runtime.current.terminal.options.theme = terminalPalette;
@@ -269,6 +274,13 @@ export function TerminalView({ tab, theme, terminalTheme, number, active, visibl
         {tab.kind === 'ssh' && <button data-terminal-panel className={`tool-toggle ${rightPanel === 'forwarding' ? 'active' : ''}`} title={t('端口转发')} aria-label={t('端口转发')} aria-pressed={rightPanel === 'forwarding'} onClick={() => onTogglePanel('forwarding')}><ArrowDownUp size={14} /><span>{t('转发')}</span></button>}
       </>}
       {status !== '已连接' && <small>{t(status)}</small>}
+      {tab.kind === 'ssh' && tab.hostedSession && (hostingActive || (channelClosed && !hostingWarning)) && <small className="terminal-hosted-session">{t('托管会话')} {tab.hostedSession.name} · {tab.hostedSession.tool}</small>}
+      {tab.kind === 'ssh' && hostingWarning && <small className="terminal-hosting-warning" role="alert">{t(hostingWarning)}</small>}
+      {tab.kind === 'ssh' && tab.hostedSession && !hostingWarning && sessionStatus === 'connected' && canSend && <button className="tool-toggle" title={t('分离托管会话，保持远端任务运行')} onClick={() => {
+        const detach = tab.hostedSession?.tool === 'tmux' ? Uint8Array.of(2, 100) : Uint8Array.of(1, 100);
+        if (runtime.current?.sendBytes(detach)) setStatus('正在分离');
+      }}><Unplug size={14} /><span>{t('分离托管会话')}</span></button>}
+      {tab.kind === 'ssh' && tab.hostedSession && sessionStatus === 'connected' && channelClosed && <button className="tool-toggle" onClick={() => setGeneration((value) => value + 1)}>{t('重新接入托管会话')}</button>}
       {tab.kind === 'local'
         ? <button className="tool-toggle" onClick={() => useTerminalStore.getState().remove(tab.id)}><Unplug size={14} /><span>{t('关闭终端')}</span></button>
         : <button className="tool-toggle" disabled={disconnecting} onClick={() => {

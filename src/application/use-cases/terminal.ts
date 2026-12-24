@@ -1,8 +1,13 @@
-import type { TerminalGateway, TerminalInfo, TerminalSize } from '@/domain/entities/terminal';
+import type { RemoteSessionHost, TerminalGateway, TerminalInfo, TerminalSize } from '@/domain/entities/terminal';
 
 export function createTerminalUseCases(gateway: TerminalGateway) {
   return {
-    open: (info: TerminalInfo, size: TerminalSize, onPacket: Parameters<TerminalGateway['open']>[2]) => gateway.open(info, size, onPacket),
+    open: (info: TerminalInfo, size: TerminalSize, onPacket: Parameters<TerminalGateway['open']>[2]) => {
+      if (info.hostedSession && !/^[A-Za-z0-9_.-]{1,64}$/.test(info.hostedSession.name)) {
+        throw new Error('托管会话名只能包含字母、数字、点、下划线和连字符，长度不超过 64 个字符。');
+      }
+      return gateway.open(info, size, onPacket);
+    },
     write: (info: TerminalInfo, bytes: Uint8Array) => gateway.write(info, bytes),
     resize: (info: TerminalInfo, size: TerminalSize) => gateway.resize(info, size),
     acknowledge: (info: TerminalInfo, sequence: number) => gateway.acknowledge(info, sequence),

@@ -102,8 +102,8 @@ fn server() -> Server {
         pending_credential_deletions: Vec::new(),
         group_id: None,
         remark: None,
-        sftp_local_path: None,
-        sftp_remote_path: None,
+        sftp_local_paths: Vec::new(),
+        sftp_remote_paths: Vec::new(),
         sort_order: 0,
         created_at: "test".into(),
         updated_at: "test".into(),
@@ -123,22 +123,29 @@ fn save(server: Server, password: Option<&str>) -> SaveServer {
 #[tokio::test]
 async fn sftp_directory_settings_round_trip_and_old_configs_keep_defaults() {
     let mut legacy = serde_json::to_value(server()).unwrap();
-    legacy.as_object_mut().unwrap().remove("sftpLocalPath");
-    legacy.as_object_mut().unwrap().remove("sftpRemotePath");
-    let mut config: Server = serde_json::from_value(legacy).unwrap();
-    assert!(config.sftp_local_path.is_none());
-    assert!(config.sftp_remote_path.is_none());
-    config.sftp_local_path = Some("/local/中文 目录".into());
-    config.sftp_remote_path = Some("/srv/中文 目录".into());
+    legacy.as_object_mut().unwrap().remove("sftpLocalPaths");
+    legacy.as_object_mut().unwrap().remove("sftpRemotePaths");
+    legacy["sftpLocalPath"] = serde_json::Value::String("/local/legacy".into());
+    legacy["sftpRemotePath"] = serde_json::Value::String("/srv/legacy".into());
+    let mut config: Server = serde_json::from_value(legacy.clone()).unwrap();
+    assert_eq!(config.sftp_local_paths, vec!["/local/legacy"]);
+    assert_eq!(config.sftp_remote_paths, vec!["/srv/legacy"]);
+    legacy["sftpLocalPath"] = serde_json::Value::Null;
+    legacy["sftpRemotePath"] = serde_json::Value::Null;
+    let empty: Server = serde_json::from_value(legacy).unwrap();
+    assert!(empty.sftp_local_paths.is_empty());
+    assert!(empty.sftp_remote_paths.is_empty());
+    config.sftp_local_paths = vec!["/local/中文 目录".into(), "/local/second".into()];
+    config.sftp_remote_paths = vec!["/srv/中文 目录".into(), "/srv/second".into()];
     let (app, _, _) = setup().await;
     let saved = app.save_server(save(config, None)).await.unwrap();
     let restored = app.servers.get(&saved.id).await.unwrap();
-    assert_eq!(restored.sftp_local_path, saved.sftp_local_path);
-    assert_eq!(restored.sftp_remote_path, saved.sftp_remote_path);
+    assert_eq!(restored.sftp_local_paths, saved.sftp_local_paths);
+    assert_eq!(restored.sftp_remote_paths, saved.sftp_remote_paths);
     // Directory validation happens when opening SFTP, so unavailable paths can be saved.
     let mut config = restored;
-    config.sftp_local_path = Some("relative/missing".into());
-    config.sftp_remote_path = Some("/missing".into());
+    config.sftp_local_paths = vec![" relative/missing ".into(), "relative/missing".into()];
+    config.sftp_remote_paths = vec!["/missing".into()];
     app.save_server(save(config, None)).await.unwrap();
 }
 async fn setup() -> (SshApplication, Arc<FailingRepository>, Arc<Credentials>) {

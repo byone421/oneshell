@@ -56,6 +56,7 @@ async fn monitor_samples_every_four_seconds_stop_and_disconnect_leave_terminal_i
             "session",
             "pty",
             TerminalSize { cols: 80, rows: 24 },
+            None,
             Arc::new(TerminalOut(term_tx)),
         )
         .await

@@ -64,9 +64,9 @@ export function SftpWindow({ sessionId }: { sessionId: string }) {
       if (disposed) return;
       const session = useSshStore.getState().sessions[sessionId];
       const server = useServerStore.getState().servers.find((server) => server.id === session?.serverId);
-      await useLocalStore.getState().open(sessionId, server?.sftpLocalPath ?? undefined);
+      await useLocalStore.getState().open(sessionId, server?.sftpLocalPaths);
       if (disposed) return;
-      useRemoteDirectoryStore.getState().openContext(sessionId, server?.sftpRemotePath ?? undefined);
+      useRemoteDirectoryStore.getState().openContext(sessionId, server?.sftpRemotePaths);
       setReady(true);
     };
     void initialize().catch((error: unknown) => { if (!disposed) setError(errorMessage(error)); });

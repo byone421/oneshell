@@ -1,6 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { TerminalGateway, TerminalPacket } from '@/domain/entities/terminal';
+import type { TerminalGateway, TerminalOpenResult, TerminalPacket } from '@/domain/entities/terminal';
 import { isDesktop } from './ssh-api';
 
 export const terminalGateway: TerminalGateway = {
@@ -8,8 +8,9 @@ export const terminalGateway: TerminalGateway = {
     if (!isDesktop()) throw new Error('终端连接需要桌面版。');
     const output = new Channel<TerminalPacket>();
     output.onmessage = onPacket;
-    const { localShell, ...terminalInfo } = info;
-    return invoke(localShell ? 'local_terminal_open' : 'terminal_open', { ...terminalInfo, size, output, ...(localShell ? { shell: localShell } : {}) });
+    const { localShell, hostedSession, ...terminalInfo } = info;
+    const result = await invoke<TerminalOpenResult>(localShell ? 'local_terminal_open' : 'terminal_open', { ...terminalInfo, size, output, ...(localShell ? { shell: localShell } : {}), ...(!localShell && hostedSession ? { hostedSession } : {}) });
+    return result;
   },
   write: (info, data) => { const { localShell, ...terminalInfo } = info; return invoke(localShell ? 'local_terminal_write' : 'terminal_write', { ...terminalInfo, bytes: Array.from(data) }); },
   resize: (info, size) => { const { localShell, ...terminalInfo } = info; return invoke(localShell ? 'local_terminal_resize' : 'terminal_resize', { ...terminalInfo, size }); },

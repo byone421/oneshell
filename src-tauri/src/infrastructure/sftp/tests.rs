@@ -709,6 +709,7 @@ async fn directory_crud_streaming_roundtrip_and_terminal_are_independent() {
             "session",
             "pty",
             TerminalSize { cols: 80, rows: 24 },
+            None,
             Arc::new(Output(sender)),
         )
         .await

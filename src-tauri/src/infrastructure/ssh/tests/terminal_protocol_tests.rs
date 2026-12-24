@@ -35,6 +35,7 @@ async fn rejected_and_cancelled_channel_setup_is_closed_without_disconnecting_ss
                     "session",
                     "channel",
                     TerminalSize { cols: 80, rows: 24 },
+                    None,
                     Arc::new(Output(sender)),
                 )
                 .await
@@ -79,6 +80,7 @@ async fn duplex_output_resize_backpressure_and_eof_preserve_bytes_and_exit_statu
             "session",
             "channel",
             TerminalSize { cols: 80, rows: 24 },
+            None,
             Arc::new(Output(sender)),
         )
         .await

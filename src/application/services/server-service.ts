@@ -8,6 +8,7 @@ export interface ServerService {
 
 export function createServerService(): ServerService {
   const now = () => new Date().toISOString();
+  const parsePaths = (value?: string) => [...new Set((value ?? '').split(/\r?\n/u).map((path) => path.trim()).filter(Boolean))];
   const defaultSshOptions = () => ({
     proxyMode: 'direct' as const,
     proxyJumpServerIds: [],
@@ -18,7 +19,7 @@ export function createServerService(): ServerService {
     name: values.name, host: values.host, port: values.port, username: values.username,
     authType: values.authType, privateKeyPath: values.privateKeyPath,
     groupId: values.groupId, remark: values.remark,
-    sftpLocalPath: values.sftpLocalPath, sftpRemotePath: values.sftpRemotePath,
+    sftpLocalPaths: parsePaths(values.sftpLocalPaths), sftpRemotePaths: parsePaths(values.sftpRemotePaths),
     sshOptions: values.sshOptions ?? defaultSshOptions(),
     id,
     sortOrder: 0,

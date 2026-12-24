@@ -6,6 +6,7 @@ import { ConnectionPanel } from './ConnectionPanel';
 import { TerminalView } from './TerminalView';
 import { useSshStore } from '@/presentation/stores/ssh-store';
 import { useTerminalStore } from '@/presentation/stores/terminal-store';
+import { activeSessionHost } from '@/presentation/stores/session-hosting-preferences';
 
 export type TerminalArrangement = 'single' | 'vertical' | 'horizontal' | 'grid';
 
@@ -29,7 +30,7 @@ export function TerminalWorkspace({ theme, terminalTheme, servers, selected, vis
       const server = servers.find((server) => server.id === session.serverId);
       if (!tabs.some((tab) => tab.sessionId === session.sessionId)) {
         const reused = useTerminalStore.getState().replaceDisconnectedSession(session.sessionId, session.serverId, server?.name ?? 'SSH');
-        if (!reused) open(session.sessionId, session.serverId, server?.name ?? 'SSH');
+        if (!reused) open(session.sessionId, session.serverId, server?.name ?? 'SSH', 'ssh', undefined, activeSessionHost(session.serverId));
       }
     }
   }, [sessions, servers, open, tabs]);

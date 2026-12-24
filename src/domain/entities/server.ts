@@ -35,8 +35,8 @@ export interface Server {
   privateKeyPath?: string;
   passphraseRef?: string;
   remark?: string;
-  sftpLocalPath?: string | null;
-  sftpRemotePath?: string | null;
+  sftpLocalPaths?: string[] | null;
+  sftpRemotePaths?: string[] | null;
   sortOrder: number;
   createdAt: string;
   updatedAt: string;

@@ -1,5 +1,8 @@
 export interface TerminalSize { cols: number; rows: number }
-export interface TerminalInfo { sessionId: string; channelId: string; localShell?: 'cmd' | 'powerShell' | 'default' }
+export type RemoteSessionHostTool = 'tmux' | 'screen';
+export interface RemoteSessionHost { tool: RemoteSessionHostTool; name: string }
+export interface TerminalInfo { sessionId: string; channelId: string; localShell?: 'cmd' | 'powerShell' | 'default'; hostedSession?: RemoteSessionHost }
+export interface TerminalOpenResult extends TerminalInfo { hostingWarning?: string | null }
 export interface TerminalPacket extends TerminalInfo {
   sequence: number;
   data: number[];
@@ -8,7 +11,7 @@ export interface TerminalPacket extends TerminalInfo {
   error: string | null;
 }
 export interface TerminalGateway {
-  open(info: TerminalInfo, size: TerminalSize, onPacket: (packet: TerminalPacket) => void): Promise<TerminalInfo>;
+  open(info: TerminalInfo, size: TerminalSize, onPacket: (packet: TerminalPacket) => void): Promise<TerminalOpenResult>;
   write(info: TerminalInfo, data: Uint8Array): Promise<void>;
   resize(info: TerminalInfo, size: TerminalSize): Promise<void>;
   acknowledge(info: TerminalInfo, sequence: number): Promise<void>;
@@ -21,6 +24,7 @@ export interface TerminalTab {
   title: string;
   kind: 'ssh' | 'local';
   localShell?: 'cmd' | 'powerShell' | 'default';
+  hostedSession?: RemoteSessionHost;
 }
 
 export interface TerminalCommandBlock {

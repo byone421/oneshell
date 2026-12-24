@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUp, ChevronDown, ChevronUp, Copy, Download, File, FilePlus, Folder, FolderPlus, Info, KeyRound, Link, Pencil, RefreshCw, Square, SquareCheck, Trash2, Upload, X } from 'lucide-react';
-import type { EditableFile, ExternalEditInfo, RemoteFile, TransferRequest } from '@/domain/entities/sftp';
+import type { DirectoryListing, EditableFile, ExternalEditInfo, RemoteFile, TransferRequest } from '@/domain/entities/sftp';
 import type { Server } from '@/domain/entities/server';
 import { downloadRequests, parentPath } from '@/application/use-cases/sftp';
 import { uploadActive } from '@/application/use-cases/upload';
@@ -74,8 +74,9 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
   const sessions = useSshStore((s) => s.sessions);
   const session = sessionId ? sessions[sessionId] : undefined;
   const server = servers.find((server) => server.id === session?.serverId);
-  const initialRemotePath = server?.sftpRemotePath ?? undefined;
+  const initialRemotePaths = server?.sftpRemotePaths;
   const [browserId, setBrowserId] = useState<string | null>(null);
+  const defaultListing = useRef<DirectoryListing | null>(null);
   const openingBrowser = useRef<Promise<string | null>>(Promise.resolve(null));
   const closingWindow = useRef(false);
   const [closing, setClosing] = useState(false);
@@ -157,17 +158,19 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
   }, [dialog]);
   useEffect(() => {
     context.current = null;
+    defaultListing.current = null;
     setDialog(null); setMenu(null); setProperties(null); setPermissionDialog(null); setBrowserId(null); setBusy(false); setError(null);
     requestVersion.current++;
     if (!isConnected || !sessionId) return;
-    useRemoteDirectoryStore.getState().openContext(sessionId, initialRemotePath);
+    useRemoteDirectoryStore.getState().openContext(sessionId, initialRemotePaths);
     const active = useRemoteDirectoryStore.getState();
     const id = crypto.randomUUID();
     let disposed = false;
     active.patch({ loading: true }); setError(null);
     const opening = sftp.open(sessionId, id).then(async (initial) => {
       if (disposed || closingWindow.current) { await sftp.close(id).catch(() => undefined); return null; }
-      const target = active.path || initialRemotePath;
+      defaultListing.current = initial;
+      const target = active.path || initialRemotePaths?.[0];
       const { listing, notice } = await sftp.restoreDirectory(id, initial, target);
       if (disposed || closingWindow.current) { await sftp.close(id).catch(() => undefined); return null; }
       const state = useRemoteDirectoryStore.getState();
@@ -181,8 +184,15 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
       .finally(() => { if (!disposed && useRemoteDirectoryStore.getState().id === active.id) useRemoteDirectoryStore.getState().patch({ loading: false }); });
     openingBrowser.current = opening;
     void opening;
-    return () => { disposed = true; context.current = null; requestVersion.current++; void sftp.close(id).catch(() => undefined); };
-  }, [sessionId, isConnected, retry, initialRemotePath]);
+    return () => {
+      disposed = true;
+      context.current = null;
+      requestVersion.current++;
+      void sftp.close(id).catch(() => undefined);
+      useLocalStore.getState().resetContext(sessionId);
+      useRemoteDirectoryStore.getState().resetContext(sessionId);
+    };
+  }, [sessionId, isConnected, retry, initialRemotePaths]);
   const navigate = useCallback(async (target: string, preserve = false) => {
     if (!browserId || closingWindow.current) return;
     const version = ++requestVersion.current;
@@ -198,7 +208,21 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
       current.patch({ listing, path: listing.path, ...(preserve ? {
         selected: current.selected.filter((path) => listing.files.some((file) => file.path === path))
       } : { pathInput: listing.path, selected: [], scrollTop: 0 }) });
-    } catch (e) { if (matches()) { const message = errorMessage(e); useRemoteDirectoryStore.getState().patch({ error: message }); setError(message); } }
+    } catch (e) {
+      if (!matches()) return;
+      const current = useRemoteDirectoryStore.getState();
+      const isUnloadedDefault = !current.listing && Boolean(initialRemotePaths?.includes(target)) && defaultListing.current;
+      if (isUnloadedDefault && browserId && defaultListing.current) {
+        const fallback = await sftp.restoreDirectory(browserId, defaultListing.current, target);
+        if (!matches() || closingWindow.current) return;
+        current.patch({ listing: fallback.listing, path: fallback.listing.path, pathInput: fallback.listing.path, selected: [] });
+        setError(fallback.notice);
+        return;
+      }
+      const message = errorMessage(e);
+      current.patch({ error: message });
+      setError(message);
+    }
     finally { if (matches()) useRemoteDirectoryStore.getState().patch({ loading: false }); }
   }, [browserId, sessionId]);
   const changeTab = (action: () => void) => {
@@ -397,7 +421,7 @@ export function SftpPanel({ sessionId, servers, queueHeight, onQueueHeight, stan
   };
   return <div ref={panelRef} inert={closing} className="sftp-panel" onClick={() => menu && setMenu(null)}>
     <div ref={browsersRef} className="sftp-browsers" data-pane-view={paneView} style={{ '--local-width': `${localWidth}fr`, '--remote-width': `${100 - localWidth}fr` } as CSSProperties}>
-    <LocalFileBrowser onLockChange={setLocalLocked} sessionId={sessionId} initialPath={server?.sftpLocalPath ?? undefined} tabsLocked={closing || Boolean(dialog || permissionDialog || editor || externalEditor || editNotice || confirmDiscard)} canUpload={Boolean(browserId && isConnected && !busy && !loading)} onUpload={(paths) => void upload(paths)} />
+    <LocalFileBrowser onLockChange={setLocalLocked} sessionId={sessionId} initialPaths={server?.sftpLocalPaths} tabsLocked={closing || Boolean(dialog || permissionDialog || editor || externalEditor || editNotice || confirmDiscard)} canUpload={Boolean(browserId && isConnected && !busy && !loading)} onUpload={(paths) => void upload(paths)} />
     <div className="sftp-browser-resizer" role="separator" tabIndex={0} aria-label={t('调整本地和远程文件区域宽度')} aria-orientation="vertical" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(localWidth)}
       onPointerDown={(e) => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId); }}
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resizeBrowsers(e.clientX); }}

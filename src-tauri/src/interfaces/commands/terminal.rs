@@ -29,9 +29,10 @@ pub async fn terminal_open(
     session_id: String,
     channel_id: String,
     size: TerminalSize,
+    hosted_session: Option<RemoteSessionHost>,
     output: Channel<TerminalPacket>,
 ) -> Result<TerminalInfo> {
-    app.open(&session_id, &channel_id, size, Arc::new(Output(output)))
+    app.open(&session_id, &channel_id, size, hosted_session, Arc::new(Output(output)))
         .await
 }
 #[tauri::command]

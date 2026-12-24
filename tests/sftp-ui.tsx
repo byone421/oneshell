@@ -18,7 +18,7 @@ import '../src/presentation/styles/index.css';
 
 const servers: Server[] = ['a', 'b'].map((id) => ({ id, name: `服务器 ${id.toUpperCase()}`, groupId: 'production',
   host: `${id}.fixture.invalid`, port: 22, username: 'fixture', authType: 'password',
-  sftpLocalPath: null, sftpRemotePath: null, sortOrder: 0, createdAt: '', updatedAt: '' }));
+  sftpLocalPaths: [], sftpRemotePaths: [], sortOrder: 0, createdAt: '', updatedAt: '' }));
 const sessions: SshSession[] = ['session-a', 'session-a2', 'session-b'].map((sessionId) => ({
   revision: 1, sessionId, serverId: sessionId === 'session-b' ? 'b' : 'a', status: 'connected',
   connectedAt: 1, lastActivityAt: 1, hostKey: null, error: null

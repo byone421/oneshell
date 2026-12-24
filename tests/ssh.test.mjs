@@ -20,6 +20,12 @@ test('server configuration excludes passwords and passphrases', () => {
   assert.doesNotMatch(JSON.stringify(server), /secret-password|secret-passphrase|deletePassword|deletePassphrase/);
 });
 
+test('server configuration normalizes multiline SFTP directories', () => {
+  const server = createServerService().create({ name: 'Test', host: 'localhost', port: 22, username: 'test', authType: 'password', groupId: null, remark: '', sftpLocalPaths: ' /one\n\n/one\n/two ', sftpRemotePaths: '/srv\n /srv/logs ' });
+  assert.deepEqual(server.sftpLocalPaths, ['/one', '/two']);
+  assert.deepEqual(server.sftpRemotePaths, ['/srv', '/srv/logs']);
+});
+
 test('IPC errors use controlled messages and never expose unknown backend details', () => {
   for (const code of ['networkError', 'connectionTimeout', 'authenticationFailed', 'hostKeyMismatch', 'sessionClosed', 'sftpError', 'transferError', 'monitorError', 'credentialUnavailable', 'internalError']) {
     assert.doesNotMatch(errorMessage({ code, message: 'sensitive-backend-details' }), /sensitive-backend-details/);

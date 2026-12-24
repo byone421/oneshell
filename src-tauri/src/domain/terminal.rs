@@ -22,6 +22,22 @@ impl TerminalSize {
 pub struct TerminalInfo {
     pub session_id: String,
     pub channel_id: String,
+    pub hosted_session: Option<RemoteSessionHost>,
+    pub hosting_warning: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSessionHost {
+    pub tool: RemoteSessionHostTool,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum RemoteSessionHostTool {
+    Tmux,
+    Screen,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -51,6 +67,7 @@ pub trait Terminals: Send + Sync {
         session_id: &str,
         channel_id: &str,
         size: TerminalSize,
+        hosted_session: Option<RemoteSessionHost>,
         output: Arc<dyn TerminalOutput>,
     ) -> Result<TerminalInfo>;
     async fn write(&self, session_id: &str, channel_id: &str, bytes: Vec<u8>) -> Result<()>;

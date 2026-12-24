@@ -3,7 +3,7 @@ import type { LocalListing, UploadBatch } from '@/domain/entities/upload';
 import { createUploadUseCases, mergeBatch } from '@/application/use-cases/upload';
 import { uploadGateway } from '@/infrastructure/api/upload-api';
 import { errorMessage } from '@/infrastructure/api/ssh-api';
-import { directoryState, type DirectoryState } from './directory-store';
+import { directoryState, normalizeDirectoryPaths, type DirectoryInitialPaths, type DirectoryState } from './directory-store';
 export const uploads = createUploadUseCases(uploadGateway);
 const closedSessions = new Set<string>();
 interface UploadState {
@@ -24,7 +24,7 @@ export const useUploadStore = create<UploadState>((set, get) => ({
 }));
 let listingVersion = 0;
 interface LocalState extends DirectoryState<LocalListing> {
-  open: (sessionId: string | null, initialPath?: string) => Promise<void>;
+  open: (sessionId: string | null, initialPaths?: DirectoryInitialPaths) => Promise<void>;
   select: (selected: string[], anchor: string | null) => void;
   load: (path: string | null, preserve?: boolean) => Promise<void>;
   refresh: () => Promise<void>;
@@ -38,24 +38,31 @@ export const useLocalStore = create<LocalState>((set, get, api) => {
     change();
     const state = get();
     state.patch({ loading: false });
-    void state.load(state.path || null, true);
+    if (!state.listing && state.path) void openDirectory(state.path, true);
+    else void state.load(state.path || null, true);
+  };
+  const openDirectory = async (path?: string, preserve = false) => {
+    const version = ++listingVersion;
+    const { context, id } = get();
+    get().patch({ loading: true, error: null });
+    try {
+      const listing = await uploads.openLocalDirectory(path);
+      if (current(version, context, id)) {
+        const state = get();
+        state.patch({ listing, path: listing.path, pathInput: listing.path, ...(preserve ? { selected: state.selected.filter((item) => listing.files.some((file) => file.path === item)) } : { selected: [], anchor: null, scrollTop: 0 }) });
+      }
+    } catch (error) { if (current(version, context, id)) get().patch({ error: errorMessage(error) }); }
+    finally { if (current(version, context, id)) get().patch({ loading: false }); }
   };
   return {
     ...base,
-    async open(sessionId, initialPath) {
+    async open(sessionId, initialPaths) {
       const key = sessionId ?? 'no-terminal';
       const remembered = get().workspaces[key];
-      if (!get().openContext(key, initialPath)) return;
+      if (!get().openContext(key, initialPaths)) return;
       const state = get();
-      if (state.listing || (remembered && remembered.initialPath === initialPath && state.path)) { await state.load(state.path, true); return; }
-      const version = ++listingVersion;
-      const { context, id } = state;
-      state.patch({ loading: true, error: null });
-      try {
-        const listing = await uploads.openLocalDirectory(initialPath);
-        if (current(version, context, id)) get().patch({ listing, path: listing.path, pathInput: listing.path });
-      } catch (error) { if (current(version, context, id)) get().patch({ error: errorMessage(error) }); }
-      finally { if (current(version, context, id)) get().patch({ loading: false }); }
+      if (state.listing || (remembered && state.path)) { await state.load(state.path, true); return; }
+      await openDirectory(normalizeDirectoryPaths(initialPaths)[0]);
     },
     select: (selected, anchor) => get().patch({ selected, anchor }),
     restore: (context, workspace) => { ++listingVersion; base.restore(context, workspace); },

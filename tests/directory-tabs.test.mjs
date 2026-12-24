@@ -36,7 +36,7 @@ test('tabs initialize without a configured path, retain independent state and cl
   assert.equal(tabs.getState().id, second, 'last active tab closes to the left');
 });
 
-test('session switching restores both tab sets, shared sessions reuse them and changed defaults reset them', async () => {
+test('session switching starts fresh directory tabs for each opening', async () => {
   const { useRemoteDirectoryStore: tabs } = await store('src/presentation/stores/remote-directory-store.ts');
   tabs.getState().openContext('ssh-a');
   tabs.getState().addTab('/a');
@@ -45,12 +45,40 @@ test('session switching restores both tab sets, shared sessions reuse them and c
   assert.equal(tabs.getState().tabs.length, 1);
   tabs.getState().addTab('/b');
   tabs.getState().openContext('ssh-a');
-  assert.equal(tabs.getState().id, active);
-  assert.equal(tabs.getState().tabs.length, 2);
-  assert.equal(tabs.getState().openContext('ssh-a'), false);
-  tabs.getState().openContext('ssh-a', '/new-default');
+  assert.notEqual(tabs.getState().id, active);
   assert.equal(tabs.getState().tabs.length, 1);
+  assert.equal(tabs.getState().path, '');
+  tabs.getState().openContext('ssh-a', ['/new-default', '/second-default']);
+  assert.equal(tabs.getState().tabs.length, 2);
+  assert.deepEqual(tabs.getState().tabs.map((tab) => tab.path), ['/new-default', '/second-default']);
   assert.equal(tabs.getState().path, '/new-default');
+});
+
+test('multiple configured paths create ordered tabs on first open', async () => {
+  const { useRemoteDirectoryStore: tabs } = await store('src/presentation/stores/remote-directory-store.ts');
+  tabs.getState().openContext('ssh-multi', ['/one', ' /two ', '/one', '']);
+  assert.deepEqual(tabs.getState().tabs.map((tab) => tab.path), ['/one', '/two']);
+  assert.equal(tabs.getState().path, '/one');
+});
+
+test('previous workspaces are replaced by newly configured non-empty paths', async () => {
+  const { useRemoteDirectoryStore: tabs } = await store('src/presentation/stores/remote-directory-store.ts');
+  tabs.getState().openContext('ssh-legacy');
+  tabs.getState().patch({ path: '/old' });
+  tabs.getState().openContext('ssh-other');
+  tabs.getState().openContext('ssh-legacy', ['', ' /first ', ' ', '/second']);
+  assert.deepEqual(tabs.getState().tabs.map((tab) => tab.path), ['/first', '/second']);
+});
+
+test('restored workspaces are reused once for SFTP window handoff', async () => {
+  const { useRemoteDirectoryStore: tabs } = await store('src/presentation/stores/remote-directory-store.ts');
+  const workspace = { initialPaths: ['/configured'], activeId: 'restored', tabs: [{ id: 'restored', path: '/handoff', pathInput: '/handoff', listing: null, selected: [], anchor: null, sort: null, scrollTop: 0, loading: false, error: null }] };
+  tabs.getState().restore('ssh-handoff', workspace);
+  tabs.getState().openContext('ssh-handoff', ['/configured']);
+  assert.equal(tabs.getState().path, '/handoff');
+  tabs.getState().openContext('ssh-other');
+  tabs.getState().openContext('ssh-handoff', ['/configured']);
+  assert.equal(tabs.getState().path, '/configured');
 });
 
 test('local activation filters selection, refreshes independently and rejects replies from a closed tab', async () => {
@@ -78,8 +106,8 @@ test('local activation filters selection, refreshes independently and rejects re
   assert.deepEqual(local.getState().selected, ['/local/file']);
   await local.getState().open('ssh-b');
   await local.getState().open('ssh-a');
-  assert.equal(local.getState().id, original);
-  assert.equal(local.getState().sort.direction, 'descending');
+  assert.notEqual(local.getState().id, original);
+  assert.equal(local.getState().sort, null);
 });
 
 test('snapshot roundtrip preserves the two active tabs and clears transient loading flags', async () => {

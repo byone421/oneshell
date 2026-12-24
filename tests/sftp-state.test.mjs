@@ -71,9 +71,9 @@ test('local initial directories follow server settings without resetting navigat
   assert.equal(useLocalStore.getState().listing.path, '/changed');
   let finish;
   uploads.openLocalDirectory = (path) => new Promise((resolve) => { finish = () => resolve(listing(path)); });
-  const old = useLocalStore.getState().open('a', '/slow');
+  const old = useLocalStore.getState().open('c', '/slow');
   uploads.openLocalDirectory = async (path) => listing(path);
-  await useLocalStore.getState().open('b', '/current');
+  await useLocalStore.getState().open('d', '/current');
   finish(); await old;
   assert.equal(useLocalStore.getState().listing.path, '/current');
 });

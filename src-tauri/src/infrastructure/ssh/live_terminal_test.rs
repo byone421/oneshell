@@ -94,6 +94,7 @@ async fn saved_linux_terminal_acceptance() {
             &session,
             &first,
             TerminalSize { cols: 80, rows: 24 },
+            None,
             Arc::new(Output(output1)),
         )
         .await
@@ -189,6 +190,7 @@ async fn saved_linux_terminal_acceptance() {
             &session,
             &second,
             TerminalSize { cols: 80, rows: 24 },
+            None,
             Arc::new(Output(output2)),
         )
         .await
@@ -227,6 +229,7 @@ async fn saved_linux_terminal_acceptance() {
             &session,
             &third,
             TerminalSize { cols: 80, rows: 24 },
+            None,
             Arc::new(Output(output3)),
         )
         .await

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Server } from '@/domain/entities/server';
 import { useSshStore, statusLabels, activeSession } from '@/presentation/stores/ssh-store';
 import { errorMessage, isDesktop, sshGateway } from '@/infrastructure/api/ssh-api';
@@ -6,6 +6,7 @@ import { createSshUseCases } from '@/application/use-cases/ssh';
 import { Terminal } from 'lucide-react';
 import { useTerminalStore } from '@/presentation/stores/terminal-store';
 import { useI18n } from '@/presentation/i18n';
+import { getSessionHostingPreference, saveSessionHostingPreference, type SessionHostingPreference } from '@/presentation/stores/session-hosting-preferences';
 
 const useCases = createSshUseCases(sshGateway);
 
@@ -26,17 +27,48 @@ function ForgetHostKey({ server }: { server: Server }) {
 
 export function ConnectionPanel({ selected, onConfigure }: { selected: Server | null; onConfigure: () => void }) {
   const { t } = useI18n();
-  const { sessions, error, ready, connect, disconnect } = useSshStore();
+  const { sessions, error, connect, disconnect } = useSshStore();
+  const [hosting, setHosting] = useState<SessionHostingPreference>(() => getSessionHostingPreference(selected?.id ?? ''));
+  const pendingSessionIds = useRef<Set<string> | null>(null);
+  useEffect(() => { setHosting(getSessionHostingPreference(selected?.id ?? '')); }, [selected?.id]);
   const serverSessions = Object.values(sessions).filter((s) => s.serverId === selected?.id);
+  const updateHosting = (next: SessionHostingPreference) => {
+    setHosting(next);
+    if (selected) saveSessionHostingPreference(selected.id, next);
+  };
+  useEffect(() => {
+    if (!selected || !pendingSessionIds.current) return;
+    const newSession = serverSessions.find((session) => !pendingSessionIds.current?.has(session.sessionId));
+    if (!newSession) return;
+    if (newSession.status === 'connected') {
+      pendingSessionIds.current = null;
+      useTerminalStore.getState().focusSession(newSession.sessionId, newSession.serverId, selected.name);
+    } else if (newSession.status === 'failed' || newSession.status === 'disconnected') {
+      pendingSessionIds.current = null;
+    }
+  }, [serverSessions, selected?.id, selected?.name]);
   return <div className="terminal-welcome connection-panel">
     <div className="welcome-icon"><Terminal size={20} /></div>
     <h1>{selected?.name ?? t('开始连接服务器')}</h1>
     <p>{selected ? `${selected.username}@${selected.host}:${selected.port}` : t('从左侧选择或添加服务器。')}</p>
     <div className="connection-actions">
-      {selected && <button className="primary-button" disabled={isDesktop() && !ready} onClick={() => void connect(selected.id)}>{t('连接 SSH / 新建独立会话')}</button>}
+      {selected && <button className="primary-button" disabled={hosting.enabled && !/^[A-Za-z0-9_.-]{1,64}$/.test(hosting.name)} onClick={() => {
+        const previousSessionIds = new Set(Object.keys(sessions));
+        pendingSessionIds.current = previousSessionIds;
+        void connect(selected.id, undefined, hosting.enabled ? { tool: hosting.tool, name: hosting.name } : null).then(() => {
+          if (pendingSessionIds.current !== previousSessionIds) return;
+          const newSession = Object.values(useSshStore.getState().sessions).find((session) => session.serverId === selected.id && !previousSessionIds.has(session.sessionId));
+          if (!newSession || newSession.status === 'failed' || newSession.status === 'disconnected') pendingSessionIds.current = null;
+        });
+      }}>{t('连接 SSH / 新建独立会话')}</button>}
       <button className="secondary-button" onClick={onConfigure}>{t(selected ? '编辑服务器与凭据' : '添加服务器')}</button>
       {selected && isDesktop() && <ForgetHostKey key={`${selected.id}:${selected.host}:${selected.port}`} server={selected} />}
     </div>
+    {selected && <fieldset className="session-hosting-options">
+      <label><input type="checkbox" checked={hosting.enabled} onChange={(event) => updateHosting({ ...hosting, enabled: event.target.checked })} />{t('托管远程会话')}</label>
+      <label>{t('托管工具')}<select disabled={!hosting.enabled} value={hosting.tool} onChange={(event) => updateHosting({ ...hosting, tool: event.target.value as SessionHostingPreference['tool'] })}><option value="tmux">tmux</option><option value="screen">screen</option></select></label>
+      <label>{t('会话名称')}<input disabled={!hosting.enabled} maxLength={64} pattern="[A-Za-z0-9_.-]{1,64}" value={hosting.name} onChange={(event) => updateHosting({ ...hosting, name: event.target.value })} /></label>
+    </fieldset>}
     {!isDesktop() && <p className="form-note">{t('浏览器仅提供界面预览；连接与凭据库需要桌面版。')}</p>}
     {error && <p className="connection-error" role="alert">{t(error)}</p>}
     <div className="session-list" aria-live="polite">

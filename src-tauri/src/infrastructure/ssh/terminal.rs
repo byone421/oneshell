@@ -3,7 +3,7 @@ use crate::domain::{ssh::*, terminal::*};
 use async_trait::async_trait;
 use russh::{client::Msg, ChannelMsg, ChannelReadHalf, ChannelWriteHalf};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
     time::Duration,
 };
@@ -79,6 +79,78 @@ impl TerminalManager {
     }
 }
 
+async fn installed_host_tools(
+    handle: &Arc<russh::client::Handle<super::handler::Handler>>,
+) -> Result<HashSet<RemoteSessionHostTool>> {
+    let mut channel = tokio::time::timeout(Duration::from_secs(10), handle.channel_open_session())
+        .await
+        .map_err(|_| SshError::ConnectionTimeout)?
+        .map_err(|_| SshError::TerminalError)?;
+    channel
+        .exec(true, "command -v tmux 2>/dev/null; command -v screen 2>/dev/null")
+        .await
+        .map_err(|_| SshError::TerminalError)?;
+    let mut output = Vec::new();
+    while let Some(message) = channel.wait().await {
+        match message {
+            ChannelMsg::Data { data } => {
+                if output.len() + data.len() <= 4096 {
+                    output.extend_from_slice(&data);
+                }
+            }
+            ChannelMsg::Close | ChannelMsg::Eof => break,
+            _ => (),
+        }
+    }
+    Ok(parse_host_tools(&output))
+}
+
+fn parse_host_tools(output: &[u8]) -> HashSet<RemoteSessionHostTool> {
+    let text = String::from_utf8_lossy(output);
+    let mut installed = HashSet::new();
+    for path in text.lines() {
+        match path.rsplit('/').next().unwrap_or(path).trim() {
+            "tmux" => { installed.insert(RemoteSessionHostTool::Tmux); }
+            "screen" => { installed.insert(RemoteSessionHostTool::Screen); }
+            _ => (),
+        }
+    }
+    installed
+}
+
+fn hosted_command(host: &RemoteSessionHost) -> String {
+    let name = format!("'{}'", host.name);
+    match host.tool {
+        RemoteSessionHostTool::Tmux => format!("tmux new-session -A -s {name}"),
+        RemoteSessionHostTool::Screen => format!("screen -xRR -S {name}"),
+    }
+}
+
+#[cfg(test)]
+mod hosting_tests {
+    use super::*;
+
+    #[test]
+    fn detects_installed_host_tools_from_command_paths() {
+        let installed = parse_host_tools(b"/usr/bin/tmux\n/usr/local/bin/screen\n");
+        assert!(installed.contains(&RemoteSessionHostTool::Tmux));
+        assert!(installed.contains(&RemoteSessionHostTool::Screen));
+        assert!(parse_host_tools(b"").is_empty());
+    }
+
+    #[test]
+    fn creates_attach_commands_for_each_host_tool() {
+        assert_eq!(
+            hosted_command(&RemoteSessionHost { tool: RemoteSessionHostTool::Tmux, name: "job_1".into() }),
+            "tmux new-session -A -s 'job_1'"
+        );
+        assert_eq!(
+            hosted_command(&RemoteSessionHost { tool: RemoteSessionHostTool::Screen, name: "job_1".into() }),
+            "screen -xRR -S 'job_1'"
+        );
+    }
+}
+
 #[async_trait]
 impl Terminals for TerminalManager {
     async fn open(
@@ -86,6 +158,7 @@ impl Terminals for TerminalManager {
         session_id: &str,
         id: &str,
         size: TerminalSize,
+        hosted_session: Option<RemoteSessionHost>,
         output: Arc<dyn TerminalOutput>,
     ) -> Result<TerminalInfo> {
         size.validate()?;
@@ -119,6 +192,23 @@ impl Terminals for TerminalManager {
                     .as_ref()
                     .ok_or(SshError::SessionClosed)?
                     .clone()
+            };
+            let (hosted_session, hosting_warning) = if let Some(requested) = hosted_session {
+                match installed_host_tools(&handle).await {
+                    Ok(installed) if installed.contains(&requested.tool) => (Some(requested), None),
+                    Ok(installed) => {
+                        let tool = match requested.tool { RemoteSessionHostTool::Tmux => "tmux", RemoteSessionHostTool::Screen => "screen" };
+                        let warning = if installed.is_empty() {
+                            "服务器没有安装可用的 tmux 或 screen，已打开普通 SSH shell。".into()
+                        } else {
+                            format!("服务器未安装所选的 {tool} 托管工具，已打开普通 SSH shell。")
+                        };
+                        (None, Some(warning))
+                    }
+                    Err(_) => (None, Some("无法检查服务器上的 tmux/screen，已打开普通 SSH shell。".into())),
+                }
+            } else {
+                (None, None)
             };
             let tasks = self.tasks.clone();
             let sessions = self.sessions.clone();
@@ -154,13 +244,13 @@ impl Terminals for TerminalManager {
                 .map_err(|_| SshError::TerminalError)?;
             let mut early = Vec::new();
             wait_reply(&mut read, &mut early).await?;
-            channel
-                .channel()
-                .request_shell(true)
-                .await
-                .map_err(|_| SshError::TerminalError)?;
+            if let Some(host) = &hosted_session {
+                channel.channel().exec(true, hosted_command(host)).await.map_err(|_| SshError::TerminalError)?;
+            } else {
+                channel.channel().request_shell(true).await.map_err(|_| SshError::TerminalError)?;
+            }
             wait_reply(&mut read, &mut early).await?;
-            Ok((read, channel, early))
+            Ok((read, channel, early, hosted_session, hosting_warning))
         };
         let prepared = tokio::select! {
             biased;
@@ -168,7 +258,7 @@ impl Terminals for TerminalManager {
             _ = entry.cancel.cancelled() => Err(SshError::SessionClosed),
             result = tokio::time::timeout(Duration::from_secs(15), setup) => result.unwrap_or(Err(SshError::ConnectionTimeout)),
         };
-        let (read, channel, early) = match prepared {
+        let (read, channel, early, hosted_session, hosting_warning) = match prepared {
             Ok(value) => value,
             Err(error) => {
                 entry.cancel.cancel();
@@ -180,6 +270,8 @@ impl Terminals for TerminalManager {
         let info = TerminalInfo {
             session_id: session_id.into(),
             channel_id: id.into(),
+            hosted_session,
+            hosting_warning,
         };
         let channel_id = id.to_string();
         let entries = self.entries.clone();

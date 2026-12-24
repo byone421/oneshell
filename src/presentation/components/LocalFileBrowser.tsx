@@ -10,6 +10,7 @@ import { errorMessage } from '@/infrastructure/api/ssh-api';
 import { nextFileSort, sortFiles, type FileSortColumn } from './file-sort';
 import { FileSortButton } from './FileSortButton';
 import { DirectoryTabs } from './DirectoryTabs';
+import type { DirectoryInitialPaths } from '@/presentation/stores/directory-store';
 import { useI18n } from '@/presentation/i18n';
 import { clipboard } from '@/presentation/clipboard';
 export const localDragType = 'application/x-oneshell-local-paths';
@@ -19,7 +20,7 @@ type LocalAction =
   | { kind: 'rename'; file: LocalEntry }
   | { kind: 'delete'; files: LocalEntry[] };
 
-export function LocalFileBrowser({ sessionId, initialPath, canUpload, onUpload, tabsLocked = false, onLockChange }: { onLockChange?: (locked: boolean) => void; sessionId: string | null; tabsLocked?: boolean; initialPath?: string; canUpload: boolean; onUpload: (paths: string[]) => void }) {
+export function LocalFileBrowser({ sessionId, initialPaths, canUpload, onUpload, tabsLocked = false, onLockChange }: { onLockChange?: (locked: boolean) => void; sessionId: string | null; tabsLocked?: boolean; initialPaths?: DirectoryInitialPaths; canUpload: boolean; onUpload: (paths: string[]) => void }) {
   const { t } = useI18n();
   const { listing, selected, anchor, loading, error, open, load, refresh, select, id, tabs, patch, addTab, activateTab, closeTab, pathInput: input, sort } = useLocalStore();
   const setInput = (pathInput: string) => patch({ pathInput });
@@ -48,8 +49,8 @@ export function LocalFileBrowser({ sessionId, initialPath, canUpload, onUpload, 
   }, [completedDownloads, loading, refresh]);
   useEffect(() => {
     const sameContext = useLocalStore.getState().context === (sessionId ?? 'no-terminal');
-    void open(sessionId, initialPath).then(() => { if (sameContext) void refresh(); });
-  }, [sessionId, initialPath, open, refresh]);
+    void open(sessionId, initialPaths).then(() => { if (sameContext) void refresh(); });
+  }, [sessionId, initialPaths, open, refresh]);
   useEffect(() => { const close = () => setMenu(null); window.addEventListener('click', close); window.addEventListener('wheel', close, true); return () => { window.removeEventListener('click', close); window.removeEventListener('wheel', close, true); }; }, []);
   useEffect(() => {
     if (!dialog) return;

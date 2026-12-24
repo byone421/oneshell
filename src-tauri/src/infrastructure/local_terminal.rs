@@ -189,6 +189,8 @@ impl LocalTerminals for LocalTerminalManager {
         Ok(TerminalInfo {
             session_id: returned_session_id,
             channel_id: returned_channel_id,
+            hosted_session: None,
+            hosting_warning: None,
         })
     }
 

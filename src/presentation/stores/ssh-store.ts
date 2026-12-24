@@ -1,11 +1,13 @@
 import { create } from 'zustand';
 import type { SshConnectionStatus, SshConnectionTestInput, SshSession } from '@/domain/entities/server';
+import type { RemoteSessionHost } from '@/domain/entities/terminal';
 import { createSshUseCases } from '@/application/use-cases/ssh';
 import { errorMessage, isDesktop, sshGateway } from '@/infrastructure/api/ssh-api';
 import { useConnectionHistoryStore } from './connection-history-store';
 import { useTerminalStore } from './terminal-store';
 import { useTransferStore } from './transfer-store';
 import { useUploadStore } from './upload-store';
+import { activeSessionHost, getSessionHostingPreference, saveSessionHostingPreference } from './session-hosting-preferences';
 
 export const statusLabels: Record<SshConnectionStatus, string> = {
   connecting: '连接中', verifyingHost: '等待指纹确认', authenticating: '认证中', connected: '已连接', disconnected: '已断开', failed: '连接失败'
@@ -35,7 +37,7 @@ interface SshState {
   reconnectPolicy: ReconnectPolicy;
   accept: (session: SshSession) => void;
   initialize: () => Promise<() => void>;
-  connect: (serverId: string, preferredTabId?: string) => Promise<void>;
+  connect: (serverId: string, preferredTabId?: string, hostedSession?: RemoteSessionHost | null) => Promise<void>;
   reconnect: (sessionId: string) => Promise<void>;
   setReconnectPolicy: (policy: ReconnectPolicy) => void;
   testConnection: (input: SshConnectionTestInput) => Promise<boolean>;
@@ -87,13 +89,24 @@ export const useSshStore = create<SshState>((set, get) => ({
       set({ ready: subscriptions > 0 });
     };
   },
-  connect: async (serverId, preferredTabId) => {
+  connect: async (serverId, preferredTabId, hostedSession) => {
     const sessionId = crypto.randomUUID();
+    const preference = hostedSession === undefined ? getSessionHostingPreference(serverId) : {
+      enabled: hostedSession !== null,
+      tool: hostedSession?.tool ?? getSessionHostingPreference(serverId).tool,
+      name: hostedSession?.name ?? getSessionHostingPreference(serverId).name
+    };
+    if (hostedSession !== undefined) saveSessionHostingPreference(serverId, preference);
+    const selectedHost = hostedSession === null ? undefined : hostedSession ?? activeSessionHost(serverId);
     set({ error: null });
     try {
       const session = await useCases.connect(serverId, sessionId);
       get().accept(session);
-      if (preferredTabId && session.status === 'connected') useTerminalStore.getState().replaceSession(preferredTabId, session.sessionId);
+      if (preferredTabId && session.status === 'connected') {
+        useTerminalStore.getState().replaceSession(preferredTabId, session.sessionId);
+        const tab = useTerminalStore.getState().tabs.find((item) => item.id === preferredTabId);
+        if (tab) useTerminalStore.setState((state) => ({ tabs: state.tabs.map((item) => item.id === preferredTabId ? { ...item, hostedSession: selectedHost } : item) }));
+      }
       if (session.connectedAt != null) await useConnectionHistoryStore.getState().load();
     }
     catch (e) { set({ error: errorMessage(e) }); }

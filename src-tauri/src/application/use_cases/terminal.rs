@@ -81,12 +81,20 @@ impl TerminalApplication {
         session_id: &str,
         channel_id: &str,
         size: TerminalSize,
+        hosted_session: Option<RemoteSessionHost>,
         output: Arc<dyn TerminalOutput>,
     ) -> Result<TerminalInfo> {
         uuid::Uuid::parse_str(channel_id)
             .map_err(|_| SshError::InvalidInput("终端 ID 无效".into()))?;
+        if hosted_session.as_ref().is_some_and(|host| {
+            host.name.is_empty()
+                || host.name.len() > 64
+                || !host.name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+        }) {
+            return Err(SshError::InvalidInput("托管会话名只能包含字母、数字、点、下划线和连字符，长度不超过 64 个字符".into()));
+        }
         self.terminals
-            .open(session_id, channel_id, size.validate()?, output)
+            .open(session_id, channel_id, size.validate()?, hosted_session, output)
             .await
     }
     pub async fn write(&self, session_id: &str, channel_id: &str, bytes: Vec<u8>) -> Result<()> {

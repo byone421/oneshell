@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Moon, Plus, Search, Settings, Star, Sun, Terminal, X } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, FolderTree, GripVertical, History, House, Moon, Plus, Search, Settings, Star, Sun, X } from 'lucide-react';
 import type { Server } from '@/domain/entities/server';
 import type { TerminalTab } from '@/domain/entities/terminal';
 import { isDarkTheme, themes, terminalThemeOptions, type Theme, type TerminalThemeId } from '@/presentation/themes';
@@ -44,7 +44,7 @@ const terminalArrangements = [
   ['vertical', '垂直排列'], ['horizontal', '水平排列'], ['grid', '网格排列'], ['single', '恢复单窗口']
 ] as const satisfies ReadonlyArray<readonly [TerminalArrangement, string]>;
 
-const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: 'root', authType: 'password', groupId: null, remark: '', sshOptions: { proxyMode: 'direct', proxyJumpServerIds: [], forwardAgent: false, forwardingProfiles: [] } };
+const emptyForm: ServerFormValues = { name: '', host: '', port: 22, username: 'root', authType: 'password', groupId: null, remark: '', sftpLocalPaths: '', sftpRemotePaths: '', sshOptions: { proxyMode: 'direct', proxyJumpServerIds: [], forwardAgent: false, forwardingProfiles: [] } };
 const themeLabels: Record<Theme, string> = {
   light: '浅色', dark: '暗色', midnight: '午夜', forest: '森林',
   violet: '紫雾', amber: '暖金', sage: '护眼绿', rose: '柔粉', clay: '暖褐'
@@ -55,7 +55,7 @@ function serverFormValues(server: Server): ServerFormValues {
     name: server.name, host: server.host, port: server.port, username: server.username,
     authType: server.authType, groupId: server.groupId, remark: server.remark ?? '',
     privateKeyPath: server.privateKeyPath,
-    sftpLocalPath: server.sftpLocalPath ?? '', sftpRemotePath: server.sftpRemotePath ?? '',
+    sftpLocalPaths: server.sftpLocalPaths?.join('\n') ?? '', sftpRemotePaths: server.sftpRemotePaths?.join('\n') ?? '',
     sshOptions: server.sshOptions ?? { proxyMode: 'direct', proxyJumpServerIds: [], forwardAgent: false, forwardingProfiles: [] }
   };
 }
@@ -419,7 +419,7 @@ function MainApp() {
         <div className="tabbar">
           <button className={`connection-tab home-tab ${activeView === 'home' ? 'active' : ''}`} onClick={() => setActiveView('home')}><House size={14} />{t('概览')}</button>
           <div className="terminal-tabs" role="tablist" aria-label={t('终端标签')}>{tabs.map((tab, index) => <div className={`tab ${activeView === 'servers' && activeId === tab.id ? 'active' : ''}`} key={tab.id} onContextMenu={(event) => openTabMenu(event, tab.id)}>
-            <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); if (tab.kind === 'local') setRightPanel(null); setActiveView('servers'); }}><Terminal size={14} /><span>{showTabNumbers && `${index + 1}: `}{tab.title}</span></button>
+            <button className="terminal-tab-select" role="tab" aria-selected={activeView === 'servers' && activeId === tab.id} onClick={() => { selectTab(tab.id); if (tab.kind === 'local') setRightPanel(null); setActiveView('servers'); }}><span className="group-color-dot" style={{ backgroundColor: tab.kind === 'ssh' ? groups.find((group) => group.id === servers.find((server) => server.id === tab.serverId)?.groupId)?.color ?? '#9ca3af' : '#9ca3af' }} aria-hidden="true" /><span>{showTabNumbers && `${index + 1}: `}{tab.title}</span></button>
             <button title={t('只关闭此终端')} aria-label={`${t('关闭终端')} ${tab.title}`} onClick={() => closeTab(tab.id)}><X size={13} /></button>
           </div>)}</div>
           <div className={`new-tab-actions${localTerminalMenu ? ' menu-open' : ''}`}>
